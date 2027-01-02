@@ -27,7 +27,7 @@ layout(location = 1) out float v_Fog;
 layout(location = 2) flat out vec4 v_FogColor;  /* a: the least that is left of the colour */
 layout(location = 3) flat out vec4 v_Tile;      /* of the blade's foot in the actor's shadow (GLM_Shade.vert) */
 layout(location = 4) flat out float v_Dark;     /* how much of the light that shadow takes there; 0: none */
-layout(location = 5) out vec2 v_Leaf;           /* GLM_Ivy.frag: where on its leaf */
+layout(location = 5) out vec4 v_Leaf;           /* GLM_Ivy.frag: where on its leaf */
 
 #define C_xHeight       0.34        /* of a blade, on average */
 #define C_xWidth        0.021       /* half of it where it is widest */
@@ -40,14 +40,14 @@ layout(location = 5) out vec2 v_Leaf;           /* GLM_Ivy.frag: where on its le
 #define C_xClumpReach   2.0         /* no part of a clump is farther from its middle, leaning over a ledge too */
 #define C_xIvyNear      14.0        /* as GLM_grass.c */
 #define C_xIvyFar       70.0
-#define C_xIvyLong      0.42        /* a leaf, on average */
-#define C_xIvySpread    0.34        /* a bunch's radius */
+#define C_xIvyLong      0.64        /* a leaf, on average */
+#define C_xIvySpread    0.42        /* a bunch's radius */
 #define C_xReach        0.85        /* who walks through the grass pushes it aside up to here */
 
 /* where on a blade its corners are: which side, how high. Its three triangles share the five (GLM_grass.c GLM_fn_vWriteBladeIndices) */
 const vec2 a5_v_Corner[5] = vec2[5]( vec2(-0.35, 0.0), vec2(0.35, 0.0), vec2(-1.0, 0.4), vec2(1.0, 0.4), vec2(0.0, 1.0) );
-const vec2 a5_v_Leaf[5] = vec2[5]( vec2(-0.44, -0.10), vec2(0.44, -0.10), vec2(-0.58, 0.44), vec2(0.58, 0.44), vec2(0.0, 1.04) );
-const vec2 a3_v_SimpleLeaf[3] = vec2[3]( vec2(-0.98, -0.10), vec2(0.98, -0.10), vec2(0.0, 1.16) );
+const vec2 a5_v_Leaf[5] = vec2[5]( vec2(-0.48, -0.12), vec2(0.48, -0.12), vec2(-0.48, 0.34), vec2(0.48, 0.60), vec2(0.20, 1.12) );
+const vec2 a3_v_SimpleLeaf[3] = vec2[3]( vec2(-0.98, -0.10), vec2(0.98, -0.10), vec2(0.0, 1.30) );
 const vec2 a3_v_Simple[3] = vec2[3]( vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0) );
 
 float GLM_fn_xRandom(inout uint ulState)
@@ -167,7 +167,7 @@ void main()
         gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
         v_Color = vec3(0.0);
         v_Fog = v_Dark = 0.0;
-        v_Leaf = vec2(0.0);
+        v_Leaf = vec4(0.0);
         v_FogColor = v_Tile = vec4(0.0);
         return;
     }
@@ -177,18 +177,19 @@ void main()
     float t = stCorner.y, xOwn, xTone;
     vec3  cam;
 
-    v_Leaf = vec2(0.0);
+    v_Leaf = vec4(0.0);
 
     if ( bIvy )
     {
         vec3  stSide, stPoint;
         float xLong;
 
-        stCorner = v_Leaf = bSimple ? a3_v_SimpleLeaf[ulCorner] : a5_v_Leaf[ulCorner];
+        stCorner = bSimple ? a3_v_SimpleLeaf[ulCorner] : a5_v_Leaf[ulCorner];
         t = stCorner.y;
         stPoint = GLM_fn_vLeaf(stRoot, stNormal, ulState, xGrown, t, stSide, xOwn, xLong);
         xTone = GLM_fn_xRandom(ulState);
-        cam = GLM_fn_vToCamera(d, vec4(stPoint + stSide * (stCorner.x * xLong * (1.0 + 0.5 * (1.0 - xNear))), 1.0));
+        v_Leaf = vec4(stCorner, GLM_fn_xRandom(ulState), GLM_fn_xRandom(ulState) < 0.5 ? -1.0 : 1.0);
+        cam = GLM_fn_vToCamera(d, vec4(stPoint + stSide * (stCorner.x * v_Leaf.w * xLong * (1.0 + 0.5 * (1.0 - xNear))), 1.0));
     }
     else
     {
@@ -270,9 +271,9 @@ void main()
 
     stGround = min(stGround + stBlue * (max(a_Color.r, max(a_Color.g, a_Color.b)) - a_Color.rgb) * C_xBlue, 1.0);
     v_Color = stGround * mix(0.92, 1.22 + 0.30 * (xTone - 0.5), t) * mix(vec3(1.0), vec3(1.06, 1.02, 0.86), t * xOwn);
-    /* dark at the stalk, where another leaf lies over it; here and there is a young one */
+    /* dark at the stalk, where another leaf lies over it; here and there is a young one, in the same light */
     if ( bIvy )
-        v_Color = min(mix(stGround, stGround.ggg * vec3(1.15, 1.75, 0.5), step(0.88, xTone)), 1.0) * mix(0.40, 0.95 + 0.55 * xOwn, t);
+        v_Color = min(mix(stGround, stGround * vec3(1.22, 1.20, 1.0), step(0.88, xTone)), 1.0) * mix(0.62, 0.95 + 0.45 * xOwn, t);
 
     GLM_tdstShadow s = f.stGrassShadow;
     float xBehind = dot(stFoot.xyz - s.v_Center, s.v_Way) * s.xSlope;

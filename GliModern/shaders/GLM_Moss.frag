@@ -89,20 +89,21 @@ void main()
     {
         float xTuft = 1.0 - smoothstep(0.45, 1.1, xWide * (0.4 * C_xDown));
 
-        xTuft = xTuft > 0.0 ? mix(0.5, smoothstep(0.22, 0.78, GLM_fn_xNoise(v_Bark * (0.4 * C_xDown) + 3.0)), xTuft) : 0.5;
+        xTuft = xTuft > 0.0 ? mix(0.5, smoothstep(0.08, 0.92, GLM_fn_xNoise(v_Bark * (0.4 * C_xDown) + 3.0)), xTuft) : 0.5;
         xHair = mix(xTuft, xHair, xFine);
     }
 
     float xReach = xDome * (0.35 + 0.95 * xCushion) * (0.66 + 0.68 * xHair);
     float xCover = smoothstep(xLayer - 0.5 * xSoft, xLayer + 0.5 * xSoft, xReach);
 
-    xCover *= mix(1.0, smoothstep(0.0, 0.45, xHigh), v_Wall);
+    /* it runs out at a patch's border, on a wall over a longer way */
+    xCover *= smoothstep(0.0, mix(0.22, 0.45, v_Wall), xHigh);
     if ( xCover < 0.02 )
         discard;
 
     /* deep between the cushions it is dark, on them light */
-    /* a wall's moss runs out into the wall: thin it has no dark under it */
-    float xDeep = mix(0.40, mix(0.95, 0.70, smoothstep(0.05, 0.75, v_Height)), v_Wall);
+    /* thin it has no dark under it, which would be a line around each patch */
+    float xDeep = mix(0.95, mix(0.45, 0.70, v_Wall), smoothstep(0.05, mix(0.60, 0.75, v_Wall), v_Height));
     vec3  stColor = v_Color * mix(xDeep, 1.08, smoothstep(0.0, 0.85, xLayer)) * mix(0.74 + 0.52 * xCushion, 0.84 + 0.32 * xCushion, v_Wall) * mix(0.66 + 0.68 * xHair, 0.80 + 0.40 * xHair, v_Wall);
 
     if ( v_Dark > 0.0 && max(abs(v_Tile.x), abs(v_Tile.y)) < v_Tile.w )

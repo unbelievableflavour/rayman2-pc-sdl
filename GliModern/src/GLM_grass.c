@@ -88,7 +88,7 @@
 #define C_lMossCuts     64
 #define C_lMossLayers   8           /* over each other near the camera */
 #define C_xMossWidest   48.0f       /* a trunk is no wider than this on the ground plan: what is, is a wall of the level */
-#define C_xIvyDensity   18.0f       /* bunches of leaves a square unit before any is left out */
+#define C_xIvyDensity   7.0f       /* bunches of leaves a square unit before any is left out */
 #define C_xIvyBare      0.77f       /* of the noise: more of it, more bare places */
 #define C_xIvyAlong     0.30f       /* so much less beside the plant's stems: it grows from them */
 #define C_xIvyOnStem    0.05f       /* and so much more where they are thickest: one has to see what to climb on */
@@ -96,7 +96,7 @@
 #define C_xIvyNear      14.0f       /* as C_xNear and C_xFar; shaders/GLM_Grass.vert has them too */
 #define C_xIvyFar       70.0f
 #define C_xMossHigh     4.5f        /* it climbs so far up a standing trunk */
-#define C_xMossUpWall   6.0f        /* and so far up a wall, out of the grass at its foot */
+#define C_xMossUpWall   4.0f        /* and so far up a wall, out of the grass at its foot */
 #define C_xMossWalked   0.35f       /* its height where one can walk, to the height at the sides */
 #define C_xMossNear     7.0f        /* as C_xNear and C_xFar; shaders/GLM_Grass.vert has them too */
 #define C_xMossFar      80.0f
@@ -1475,8 +1475,8 @@ static float GLM_fn_xNoiseAt(const float *_a3_xAt, float _xScale)
 /* how high the moss is at a place of a wall: it comes up out of the grass at the wall's foot, here higher than there */
 static float GLM_fn_xWallMossAt(const float *_a3_xAt, const float *_a3_xNormal)
 {
-    static const float s_a3_xOut[3] = { 0.4f, 1.1f, 2.2f };     /* a wall that leans back is itself below what is just before it */
-    float xFlat = sqrtf(_a3_xNormal[0] * _a3_xNormal[0] + _a3_xNormal[1] * _a3_xNormal[1]), xX, xY, xNearest = C_xMossUpWall, xShare = 0.0f, xUp, xPatch;
+    static const float s_a5_xOut[5] = { 0.4f, 1.0f, 1.7f, 2.5f, 3.4f };     /* a wall that leans back is itself below what is just before it */
+    float xFlat = sqrtf(_a3_xNormal[0] * _a3_xNormal[0] + _a3_xNormal[1] * _a3_xNormal[1]), xX, xY, xClose = 0.0f, xPatch, xHigh;
     long i, lBeside;
 
     if ( xFlat < 0.3f || _a3_xNormal[2] < -0.6f )
@@ -1485,26 +1485,26 @@ static float GLM_fn_xWallMossAt(const float *_a3_xAt, const float *_a3_xNormal)
     }
     xX = _a3_xNormal[0] / xFlat;
     xY = _a3_xNormal[1] / xFlat;
+    xHigh = C_xMossUpWall * (0.45f + 0.55f * GLM_fn_xNoiseAt(_a3_xAt, 0.22f));
     /* beside the place too: where the grass ends the moss does not stop at once */
     for ( lBeside = -1 ; lBeside <= 1 ; lBeside++ )
     {
-        float xBelow = C_xMossUpWall;
-
-        for ( i = 0 ; i < 3 ; i++ )
+        for ( i = 0 ; i < 5 ; i++ )
         {
-            xBelow = SDL_min(xBelow, GLM_fn_xGrassBelow(_a3_xAt[0] + s_a3_xOut[i] * xX - 1.3f * (float)lBeside * xY, _a3_xAt[1] + s_a3_xOut[i] * xY + 1.3f * (float)lBeside * xX,
-                                                        _a3_xAt[2] + 0.3f, C_xMossUpWall));
+            float xOut = s_a5_xOut[i], xBelow = GLM_fn_xGrassBelow(_a3_xAt[0] + xOut * xX - 1.1f * (float)lBeside * xY, _a3_xAt[1] + xOut * xY + 1.1f * (float)lBeside * xX,
+                                                                   _a3_xAt[2] + 0.3f, C_xMossUpWall) - 0.3f;
+
+            if ( xBelow < C_xMossUpWall - 0.3f )
+            {
+                /* along the wall, so it runs out on a slope as it does on a steep one */
+                xBelow = SDL_max(xBelow, 0.0f);
+                xClose += SDL_max(1.0f - sqrtf(xBelow * xBelow + (xOut - 0.4f) * (xOut - 0.4f)) / xHigh, 0.0f) / 3.0f;
+                break;
+            }
         }
-        xShare += xBelow < C_xMossUpWall ? 1.0f / 3.0f : 0.0f;
-        xNearest = SDL_min(xNearest, xBelow);
     }
-    if ( xShare == 0.0f )
-    {
-        return 0.0f;
-    }
-    xUp = SDL_max(xNearest - 0.3f, 0.0f) / (C_xMossUpWall * (0.40f + 0.90f * GLM_fn_xNoiseAt(_a3_xAt, 0.22f)));
     xPatch = 0.42f * GLM_fn_xNoiseAt(_a3_xAt, 0.55f) + 0.33f * GLM_fn_xNoiseAt(_a3_xAt, 1.7f) + 0.25f * GLM_fn_xNoiseAt(_a3_xAt, 5.3f);
-    return SDL_clamp((xPatch + 0.05f - 0.60f * xUp - 0.35f * (1.0f - xShare)) * 2.2f, 0.0f, 1.0f);
+    return SDL_clamp((xPatch + 1.1f * xClose - 0.65f) * 2.0f, 0.0f, 1.0f) * SDL_clamp(3.0f * xClose, 0.0f, 1.0f);
 }
 
 /* how high the moss is at a place of a trunk, 0: bare bark. It grows in patches, thickest at the foot of a standing trunk */
@@ -1529,9 +1529,9 @@ static float GLM_fn_xMossAt(const float *_a3_xAt, const float *_a3_xNormal)
         {
             xUp = SDL_max(xUp, _a3_xAt[2] - GLM_gs_xMossFoot);      /* a giant's foot is so wide that its own bark is what is down there */
         }
-        xBare = xUp < 100.0f ? 0.20f + 0.45f * xUp / GLM_gs_xMossHigh : xBare;
+        xBare = xUp < 100.0f ? 0.22f + 0.62f * xUp / GLM_gs_xMossHigh : xBare;
     }
-    xHeight = SDL_clamp((xPatch - xBare) * 5.0f, 0.0f, 1.0f);
+    xHeight = SDL_clamp((xPatch - xBare) * 3.5f, 0.0f, 1.0f);
     /* low where one can walk */
     return xHeight * (1.0f + (C_xMossWalked - 1.0f) * SDL_clamp((_a3_xNormal[2] - 0.55f) * 4.0f, 0.0f, 1.0f));
 }
@@ -1887,7 +1887,7 @@ static float GLM_fn_xIvyAt(const float *_a3_xAt, float _xVine)
 
 static void GLM_fn_vIvyFace(const GLM_tdstStrewn *_p_stFace)
 {
-    static const float s_a2_a3_xGreen[2][3] = { { 0.13f, 0.34f, 0.10f }, { 0.50f, 0.72f, 0.20f } };    /* old, and young */
+    static const float s_a2_a3_xGreen[2][3] = { { 0.24f, 0.47f, 0.16f }, { 0.48f, 0.72f, 0.24f } };    /* old, and young: the greens of the climbing plants' pictures */
     float a3_xU[3], a3_xV[3], a3_xCross[3], xLength;
     uint32_t ulState = 1;
     long i, k, m, lNb;
@@ -1930,7 +1930,7 @@ static void GLM_fn_vIvyFace(const GLM_tdstStrewn *_p_stFace)
         {
             continue;
         }
-        xYoung = 0.55f * GLM_fn_xNoiseAt(a3_xAt, 0.8f) * GLM_fn_xNext(&ulState);
+        xYoung = 0.85f * GLM_fn_xNoiseAt(a3_xAt, 0.8f) * GLM_fn_xNext(&ulState);
         for ( k = 0 ; k < 3 ; k++ )
         {
             a3_xColor[k] = s_a2_a3_xGreen[0][k] + xYoung * (s_a2_a3_xGreen[1][k] - s_a2_a3_xGreen[0][k]);
