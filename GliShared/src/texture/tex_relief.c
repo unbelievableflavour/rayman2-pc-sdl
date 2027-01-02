@@ -64,6 +64,7 @@ typedef struct tdstReliefKind_
     long        bUpright;   /* planks that stand upright, with a picture painted over them: only what is dark all the way down is a seam */
     float       xSeam;      /* or 0; of the texture's width: what is darker than its row so far to both sides is deep too, a seam in an edge */
     const tdstReliefDiamond *a3_stDiamond;      /* or NULL; as with the bolts */
+    long        bGlass;     /* a leaded window: its alpha is the height already, for only the glass is see-through. Nothing is made; GLM_Relief.glsl reads it */
 } tdstReliefKind;
 
 static const tdstReliefKind gs_a_stKind[] =
@@ -153,12 +154,16 @@ static const tdstReliefKind gs_a_stKind[] =
     { "varabones",              0.15f, 0.15f, 0.02f, 0.18f, 0, NULL, 1 },    /* bones in the caves' walls */
     { "petittonneau_boum",     0.06f, 0.05f, 0.005f, 0.05f, 0, NULL, 1, 1 },    /* the powder keg, with its skull */
     { "tnt_tonneaux2",         0.15f, 0.49f, 0.02f, 0.25f, 0, NULL, 1 },    /* kegs in a crate */
-    { "temple_terre_motif",    0.20f, 0.09f, 0.03f, 0.20f, 1, NULL, 1 },    /* the temples: of leaves, */
+    { "temple_terre_motifcasse", 0.25f, 0.15f, 0.00f, 0.12f, 1, NULL, 1 },    /* the temples: of leaves, the broken slabs to climb between, drawn out wide, */
+    { "temple_terre_murfaille", 0.25f, 0.12f, 0.00f, 0.10f, 0, NULL, 1 },
+    { "temple_terre_motif",    0.20f, 0.09f, 0.03f, 0.20f, 1, NULL, 1 },
     { "temple_terre_mur",      0.20f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
     { "temple_terre_sol_",     0.10f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
     { "temple_terre_passer",   0.10f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
     { "temple_terre_sousr",    0.20f, 0.09f, 0.03f, 0.20f, 1, NULL, 1 },
-    { "temple_terre_colon",    0.20f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
+    { "temple_terre_vitrail_txy", 0.12f, 0.09f, 0.00f, 1.00f, 0, NULL, 1, 0, 0.0f, NULL, 1 },   /* the altar's coloured glass */
+    { "temple_terre_colon01",  0.20f, 0.12f, 0.02f, 0.20f, 0, NULL, 2 },
+    { "temple_terre_colon",    0.30f, 0.12f, 0.00f, 0.12f, 0, NULL, 1 },    /* leaves that lie over each other */
     { "temple_terre_cadre",    0.20f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
     { "temple_terre_escal",    0.20f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
     { "temple_terre_frise02",  0.20f, 0.09f, 0.03f, 0.20f, 0, NULL, 1 },
@@ -347,6 +352,12 @@ float * __cdecl GLI_fn_d_xMakeRelief(const struct GLI_tdstTexture_ *p_stTexture,
     float *d_xRelief, *d_xLight, *d_xWeight, *d_xAround, *d_xRoom;
 
     memset(p_stRelief, 0, sizeof(*p_stRelief));
+    if ( p_stKind != NULL && p_stKind->bGlass )
+    {
+        p_stRelief->bGlass = 1;
+        p_stRelief->xDepth = p_stKind->xDepth * GLI_fn_xGetReliefScale();
+        return NULL;
+    }
     if ( p_stKind == NULL || (d_xRelief = (float *)calloc(5 * ulNb, sizeof(float))) == NULL )
     {
         return NULL;

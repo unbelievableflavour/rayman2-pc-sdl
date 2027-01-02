@@ -9,6 +9,8 @@ not listed here.
 - **New: a Vegetation page** (Port Options, Graphics; needs Modern graphics): Grass is there now, and two new settings, both off by
   default. "Climb leaves" lets ivy grow on the vines Rayman climbs; "Moss" puts a soft layer on tree trunks, stumps and rocks.
   The wind in the Fairy Glade is half as strong.
+- **Surface depth at the end of the first level** (Port Options, Graphics; needs Modern graphics): the broken slabs to climb between,
+  and the altar with its column of leaves and its coloured glass.
 
 ## v0.12.0 (2027-01-02)
 

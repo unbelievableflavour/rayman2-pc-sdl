@@ -58,7 +58,7 @@ static float *fn_d_xMake(const char *szName, const unsigned char *p_ucKey)
 int main(int argc, char **argv)
 {
     static unsigned int s_a_ulOut[C_lSize * C_lSize];
-    static const char *const s_a_szTemple[] = { "temple_terre_motif01_txy.tga", "temple_terre_passerelle_txy.tga", "templ_feu_mur03txy.tga", "eau_sol_txy.tga", "temple_del_mur01.tga" };
+    static const char *const s_a_szTemple[] = { "temple_terre_motif01_txy.tga", "temple_terre_motifcasse_txy.tga", "temple_terre_murfaille_txy.tga", "temple_terre_colon01l_txy.tga", "temple_terre_colon02_txy.tga", "temple_terre_passerelle_txy.tga", "templ_feu_mur03txy.tga", "eau_sol_txy.tga", "temple_del_mur01.tga" };
     static const char *const s_a_szGrain[] = { "textures_beach\\roc01_txy.tga", "textures_grotte\\grott_sol01txy.tga", "textures_beach\\sable2_txy.tga", "textures_marais\\marais_tree1_txy.tga",
         "textures_piratebastion\\pirates_mas01txy.tga", "textures_bato_amiral\\poutretxy.tga", "textures_marais\\arb_champ_trc1.tga", "textures_morbide\\morbide_mur01txy.tga", "textures_pierre\\idole_tete01txy.tga",
         "textures_volcan\\varabones_txy.tga", "textures_piratebastion\\pirates_fer01txy.tga",
@@ -206,7 +206,9 @@ int main(int argc, char **argv)
     }
     fn_vFill(0);
 
+    fn_vCheck(fn_d_xMake("temple_terre_vitrail_txy.tga", NULL) == NULL && gs_stRelief.bGlass && gs_stRelief.xDepth > 0.0f, "a leaded window has a depth and keeps its own alpha");
     gs_lModern = 0;
+    fn_vCheck(fn_d_xMake("temple_terre_vitrail_txy.tga", NULL) == NULL && !gs_stRelief.bGlass && gs_stRelief.xDepth == 0.0f, "but not for the original's draws");
     fn_vCheck(fn_d_xMake("stele_ly.tga", NULL) == NULL && gs_stRelief.xDepth == 0.0f, "nor has one for the original's draws");
     gs_lModern = 1;
     fn_vCheck(fn_d_xMake("textures_foret\\foret_sol0_txy.tga", NULL) == NULL && gs_stRelief.xDepth == 0.0f, "other textures have no height");

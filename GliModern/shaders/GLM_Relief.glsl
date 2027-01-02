@@ -22,6 +22,8 @@ const mat2  C_mReliefTurn = mat2(0.591, 0.730, -0.730, 0.591);
 const vec2  C_stReliefMove = vec2(1.224, -0.496);
 const float C_xReliefSlant = 0.25;      /* the least slant it is followed at: along the surface it would swim */
 const float C_xReliefShade = 0.45;      /* how much a slope towards the sky or away from it changes the painted light */
+const float C_xReliefGlass = 0.68;      /* the most alpha of a leaded window's glass; */
+const float C_xReliefHole = 0.35;       /* less than the least */
 const float C_xReliefDark = 0.30;       /* less light at the bottom */
 
 vec3 g_stTilt = vec3(0.0);              /* what the relief adds to the normal */
@@ -57,6 +59,9 @@ float GLM_fn_xHeight(vec2 _stUV)
 {
     float xAlpha = textureLod(sampler2D(M_u_Texture, u_a_Sampler[nonuniformEXT((v_Draw.x >> C_ulSampler) & 3u)]), GLM_fn_vInside(_stUV), g_xReliefLod).a;
 
+    /* a leaded window's own alpha: the glass is see-through and lies deeper than the lead. Beside a hole it is the lead's too */
+    if ( C_bBlended )
+        return xAlpha < C_xReliefHole ? 1.0 : smoothstep(C_xReliefGlass, 1.0, xAlpha);
     return clamp((xAlpha * 255.0 - 195.0) / 60.0, 0.0, 1.0);
 }
 

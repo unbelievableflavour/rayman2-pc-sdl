@@ -107,8 +107,10 @@
 #define C_lNatural  16          /* C_lOpaque to C_lCutOut + C_lGlow again for water that ripples, in shaders of their own: all else does not pay for it */
 #define C_lWater    20          /* C_lBlended's for it, one for each of GLM_gs_a_ulKind: a card is faster with a kind alone */
 #define C_lNbKinds  6
+#define C_ulGlassKind  7        /* beside their places + 1 */
 #define C_lRich     10          /* more: the ten with all of it; the light kind has less to do (GLM_fn_bRichWater) */
-#define C_lNbPipelines  36
+#define C_lGlass    36          /* C_lBlended for a texture with a relief: leaded windows */
+#define C_lNbPipelines  37
 #define C_xSkyDistance  100000.0f   /* behind all else */
 
 typedef struct GLM_tdstView_
@@ -413,7 +415,7 @@ static long GLM_fn_bMakePipelines(const GLM_tdstHandOver *_p_stFrame)
     long lWater = !GLM_fn_bNaturalWater() ? -1 : GLM_fn_bRichWater() ? C_lNatural + C_lRich : C_lNatural;      /* the first of its ten */
 
     if ( GLM_gs_a_hPipeline[C_lLimit] != NULL && GLM_gs_lSamples == _p_stFrame->lSamples
-         && (!bRelief || GLM_gs_a_hPipeline[C_lRelief + C_lGlow + C_lCutOut] != NULL) && (!bWide || GLM_gs_a_hPipeline[C_lNatural - 1] != NULL)
+         && (!bRelief || GLM_gs_a_hPipeline[C_lGlass] != NULL) && (!bWide || GLM_gs_a_hPipeline[C_lNatural - 1] != NULL)
          && (lWater < 0 || GLM_gs_a_hPipeline[lWater + C_lRich - 1] != NULL) )
     {
         return 1;
@@ -426,14 +428,14 @@ static long GLM_fn_bMakePipelines(const GLM_tdstHandOver *_p_stFrame)
     GLM_gs_lSamples = _p_stFrame->lSamples;
     for ( i = 0 ; i < C_lNbPipelines ; i++ )
     {
-        long bNatural = i >= C_lNatural, lOfWater = bNatural ? (i - C_lNatural) % C_lRich : 0;
-        long lLike = !bNatural ? i : lOfWater >= C_lWater - C_lNatural ? C_lBlended : lOfWater;      /* the one it is made like */
-        long bOfRelief = !bNatural && (i >= C_lWide || (i < C_lShade && (i & C_lRelief) != 0)), bObject = lLike < C_lShade || lLike >= C_lWide;
+        long bGlass = i == C_lGlass, bNatural = i >= C_lNatural && !bGlass, lOfWater = bNatural ? (i - C_lNatural) % C_lRich : 0;
+        long lLike = bGlass ? C_lBlended : !bNatural ? i : lOfWater >= C_lWater - C_lNatural ? C_lBlended : lOfWater;      /* the one it is made like */
+        long bOfRelief = !bNatural && (i >= C_lWide || (i < C_lShade && (i & C_lRelief) != 0)), bObject = lLike < C_lShade || (lLike >= C_lWide && !bGlass);
         long bCorners = !bObject && i != C_lShade, bCutOut = bObject && (lLike & C_lCutOut) != 0;
         GLM_tdstPipelineDesc stDesc;
 
         /* those there stay: the relief or the water was switched on, or the menu entered */
-        if ( GLM_gs_a_hPipeline[i] != NULL || (bOfRelief && !bRelief) || (bOfRelief && i >= C_lWide && !bWide)
+        if ( GLM_gs_a_hPipeline[i] != NULL || (bOfRelief && !bRelief) || (bOfRelief && i >= C_lWide && !bGlass && !bWide)
              || (bNatural && (lWater < 0 || i < lWater || i >= lWater + C_lRich)) )
         {
             continue;
@@ -447,9 +449,9 @@ static long GLM_fn_bMakePipelines(const GLM_tdstHandOver *_p_stFrame)
         stDesc.a10_ulConstant[3] = bCutOut && _p_stFrame->lSamples != 1;     /* the cut's edge as samples */
         stDesc.a10_ulConstant[4] = i == C_lLimit;
         stDesc.a10_ulConstant[5] = bOfRelief != 0;
-        stDesc.a10_ulConstant[6] = bOfRelief && i >= C_lWide;
+        stDesc.a10_ulConstant[6] = bOfRelief && i >= C_lWide && !bGlass;
         stDesc.a10_ulConstant[7] = bNatural != 0;
-        stDesc.a10_ulConstant[8] = i >= C_lNatural + C_lRich;
+        stDesc.a10_ulConstant[8] = bNatural && i >= C_lNatural + C_lRich;
         stDesc.a10_ulConstant[9] = lOfWater >= C_lWater - C_lNatural ? GLM_gs_a_ulKind[lOfWater - (C_lWater - C_lNatural)] : 0;
         stDesc.bCoverage = stDesc.a10_ulConstant[3] != 0;        /* nothing reads the scene's alpha */
         stDesc.d_stAttribute = bCorners ? a7_stCornerAttribute : a7_stAttribute;
@@ -972,12 +974,12 @@ static void GLM_fn_vMakePicture(GLM_tdstDraw *_p_stDraw, GLM_tdstFrame *_p_stDat
     GLM_gs_bAboveWhite |= (_p_stDraw->ulFlags & C_ulAdditive) != 0;
 }
 
-/* which of GLM_gs_a_ulKind a draw's flags say, + 1; 0: no natural water. A fall is one whether the game moves it or not */
+/* which of GLM_gs_a_ulKind a draw's flags say, + 1; 0: no natural water; C_ulGlassKind: a leaded window. A fall is one whether the game moves it or not */
 static uint32_t GLM_fn_ulWaterOf(uint32_t _ulFlags)
 {
     if ( !M_bNatural(_ulFlags) )
     {
-        return 0;
+        return !(_ulFlags & C_ulWater) && _ulFlags >> C_lReliefShift != 0 ? C_ulGlassKind : 0;      /* C_ulMist is a water's */
     }
     if ( (_ulFlags & C_ulSwash) == C_ulSwash )
     {
@@ -1689,12 +1691,12 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 stDraw.ulFlags |= C_ulRestless;
                 GLM_gs_bRestless |= bBlended;
             }
-            if ( lPainted < 0 && !bBlended && GLM_gs_a_hPipeline[C_lRelief] != NULL && (stDraw.ulFlags & (C_ulTexture | C_ulChrome)) == C_ulTexture )
+            if ( lPainted < 0 && GLM_gs_a_hPipeline[C_lRelief] != NULL && (!bBlended || M_p_stLookOfTexture(p_stMaterial->p_stTexture)->stRelief.bGlass) && (stDraw.ulFlags & (C_ulTexture | C_ulChrome)) == C_ulTexture )
             {
                 const GLI_tdstRelief *p_stRelief = &M_p_stLookOfTexture(p_stMaterial->p_stTexture)->stRelief;
                 uint32_t ulSteps = (uint32_t)SDL_min(p_stRelief->xDepth * C_xReliefSteps + 0.5f, (float)C_ulReliefWide);
 
-                if ( GLM_gs_bWideRelief && ulSteps != 0 )
+                if ( GLM_gs_bWideRelief && ulSteps != 0 && !bBlended )
                 {
                     ulSteps = C_ulReliefWide + SDL_min((ulSteps + C_ulReliefWideStep - 1u) / C_ulReliefWideStep, C_ulReliefFromAbove);
                     if ( GLM_fn_bFromAbove(p_stObject->p_stGeo, p_stElement->wIndex) ) ulSteps += C_ulReliefFromAbove;
@@ -2001,7 +2003,7 @@ static void GLM_fn_vRecordBlended(void)
             GLM_fn_vDraw((uint32_t)(3 * lFirst), (uint32_t)(3 * (lEnd - lFirst)));
             lPipeline = C_lLimit;
         }
-        lWanted = p_stFirst->ulWater == 0 ? C_lBlended : GLM_gs_lWater + C_lWater - C_lNatural + (long)p_stFirst->ulWater - 1;
+        lWanted = p_stFirst->ulWater == 0 ? C_lBlended : p_stFirst->ulWater == C_ulGlassKind ? C_lGlass : GLM_gs_lWater + C_lWater - C_lNatural + (long)p_stFirst->ulWater - 1;
         if ( lPipeline != lWanted )
         {
             lPipeline = lWanted;

@@ -53,6 +53,7 @@ You need your own copy of the game. This repository contains no game data and no
 **New since v0.12.0** (in the next release):
 
 - New: a Vegetation page
+- Surface depth at the end of the first level
 
 **In progress:**
 

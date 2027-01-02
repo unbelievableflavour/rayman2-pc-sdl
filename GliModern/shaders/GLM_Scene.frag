@@ -292,7 +292,8 @@ void main()
         {
             /* the jumps between neighbours at a groove's edge are no change of size: the flat surface's */
             t = textureGrad(sampler2D(M_u_Texture, u_a_Sampler[nonuniformEXT((v_Draw.x >> C_ulSampler) & 3u)]), stUV, stDx, stDy);
-            t.a = t.a < 0.5 ? 0.0 : 1.0;
+            if ( !C_bBlended )
+                t.a = t.a < 0.5 ? 0.0 : 1.0;
             stColor.rgb = min(stColor.rgb * g_xReliefLight, 1.0);
         }
         else if ( C_bNatural )

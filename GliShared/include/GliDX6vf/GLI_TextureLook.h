@@ -37,6 +37,7 @@ typedef struct GLI_tdstRelief_
     float           xDepth;             /* units of the world from top to bottom, 0: none */
     long            bEnds;              /* mirrored above and below, not repeated */
     long            bOut;               /* half of it comes out of the surface */
+    long            bGlass;             /* a leaded window: it is deep where one sees through it too */
 } GLI_tdstRelief;
 
 typedef struct GLI_tdstTextureLook_
