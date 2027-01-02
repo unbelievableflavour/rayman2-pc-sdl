@@ -152,8 +152,9 @@ void main()
     /* what is left at this distance (GLM_grass.c GLM_fn_xShareAt): a clump shrinks into the ground before it goes */
     vec2  stRange = bIvy ? vec2(C_xIvyNear, C_xIvyFar) : vec2(C_xNear, f.v_GrassWind.w);
     float xNear = clamp((stRange.y - xDistance) / (stRange.y - stRange.x), 0.0, 1.0);
-    float xShare = 1.1 * f.v_GrassWind.y * xNear * xNear;
-    float xGrown = smoothstep(0.0, 1.0, clamp((xShare - a_Position.w) / (0.1 * f.v_GrassWind.y + 0.02), 0.0, 1.0));
+    float xAll = bIvy ? 1.0 : f.v_GrassWind.y;       /* Moderate is the grass's */
+    float xShare = 1.1 * xAll * xNear * xNear;
+    float xGrown = smoothstep(0.0, 1.0, clamp((xShare - a_Position.w) / (0.1 * xAll + 0.02), 0.0, 1.0));
 
     /* nothing of a clump that has gone, is behind the camera or beside the picture is seen: no light, no wind for it */
     vec4  stMidScreen = GLM_fn_vToScreen(stMiddle, 0.0);

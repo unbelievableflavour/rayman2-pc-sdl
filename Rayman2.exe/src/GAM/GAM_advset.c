@@ -127,9 +127,9 @@
 #define C_lMaxEntries           (1 + (C_lEntryLastLine - C_lEntryFirstLine) / C_lEntryLineStepDense)
 
 #ifdef PS4
-#define C_lNbPages              10      /* the pages with a behaviour of their own */
+#define C_lNbPages              11      /* the pages with a behaviour of their own */
 #else
-#define C_lNbPages              9       /* the pages with a behaviour of their own */
+#define C_lNbPages              10      /* the pages with a behaviour of their own */
 #endif /* PS4 */
 #define C_lMaxPatchedTrees      8
 #define C_lMaxPageRules         8
@@ -199,6 +199,15 @@ static char *const gs_a_szWaterTitle[] =
     "/C:AGUA",
     "/C:ACQUA",
     "/C:WASSER"
+};
+static char gs_szActionVegetation[] = "R2:AdvancedSettings:Vegetation";
+static char *const gs_a_szVegetationTitle[] =
+{
+    "/C:VEGETATION",
+    "/C:V\xE9G\xE9TATION",
+    "/C:VEGETACI\xF3N",
+    "/C:VEGETAZIONE",
+    "/C:VEGETATION"
 };
 #endif /* RAYMAN2_MODERN */
 #endif /* GRAPHICS_PAGE */
@@ -1042,6 +1051,12 @@ static tdstSetting gs_a_stSettings[] =
     { GAM_C_hModernGrass, "R2:AdvancedSettings:ModernGrass", GAM_C_szIniModernGrass,
       &gs_stKindGrass, fn_bModernOn, GLD_PC_C_lQualityGrass, NULL, NULL,
       { "/C:GRASS - %s", "/C:HERBE - %s", "/C:HIERBA - %s", "/C:ERBA - %s", "/C:GRAS - %s" } },
+    { GAM_C_hModernIvy, "R2:AdvancedSettings:ModernIvy", GAM_C_szIniModernIvy,
+      &gs_stKindOff, fn_bModernOn, GLD_PC_C_lQualityIvy, NULL, NULL,
+      { "/C:CLIMB LEAVES - %s", "/C:LIERRE - %s", "/C:HIEDRA - %s", "/C:EDERA - %s", "/C:EFEU - %s" } },
+    { GAM_C_hModernMoss, "R2:AdvancedSettings:ModernMoss", GAM_C_szIniModernMoss,
+      &gs_stKindOff, fn_bModernOn, GLD_PC_C_lQualityMoss, NULL, NULL,
+      { "/C:MOSS - %s", "/C:MOUSSE - %s", "/C:MUSGO - %s", "/C:MUSCHIO - %s", "/C:MOOS - %s" } },
     { GAM_C_hModernRelief, "R2:AdvancedSettings:ModernRelief", GAM_C_szIniModernRelief,
       &gs_stKindOff, fn_bModernOn, C_lNoQuality, fn_lGetRelief, fn_vSetRelief,
       { "/C:SURFACE DEPTH - %s", "/C:RELIEF - %s", "/C:RELIEVE - %s", "/C:RILIEVO - %s", "/C:RELIEF - %s" } },
@@ -1405,6 +1420,18 @@ static const tdstPageEntry gs_a_stDisplayEntries[] =
 _Static_assert(M_lNbOf(gs_a_stDisplayEntries) <= C_lMaxEntries, "the Display page has more entries than a page holds");
 static tdstPage gs_stDisplay = { gs_a_stDisplayEntries, M_lNbOf(gs_a_stDisplayEntries), GAM_C_hDisplayTitle, TRUE };
 
+#ifdef RAYMAN2_MODERN
+/* The vegetation page, opened from the Graphics page: what grows on the ground, the vines and the rocks */
+static const tdstPageEntry gs_a_stVegetationEntries[] =
+{
+    { GAM_C_hModernGrass, NULL, NULL },
+    { GAM_C_hModernIvy, NULL, NULL },
+    { GAM_C_hModernMoss, NULL, NULL }
+};
+_Static_assert(GAM_C_hModernMoss < GAM_C_hFirstAdvancedSettingsText + GAM_C_lNbAdvancedSettingsTexts, "the vegetation page's texts are not looked up here");
+static tdstPage gs_stVegetation = { gs_a_stVegetationEntries, M_lNbOf(gs_a_stVegetationEntries), GAM_C_hVegetationTitle, TRUE };
+#endif /* RAYMAN2_MODERN */
+
 #ifdef GRAPHICS_PAGE
 /* The Graphics page (docs/PLAN.md "Vulkan renderer" VK3): the renderer and the picture's
    settings, which but for the HD textures only the second one has: a build with OpenGL alone has no such page */
@@ -1416,7 +1443,7 @@ static const tdstPageEntry gs_a_stGraphicsEntries[] =
     { GAM_C_hGraphicsRenderScale, NULL, NULL },
     { GAM_C_hGraphicsAntiAliasing, NULL, NULL },
 #ifdef RAYMAN2_MODERN
-    { GAM_C_hModernGrass, NULL, NULL },    /* here: the Modern graphics page is full, and this one now too */
+    { GAM_C_hVegetationTitle, gs_szActionVegetation, &gs_stVegetation },    /* here: the Modern graphics page is full, and this one now too */
     { GAM_C_hModernRelief, NULL, NULL }
 #endif /* RAYMAN2_MODERN */
 };
@@ -1587,6 +1614,8 @@ char *GAM_fn_szGetAdvancedSettingsText(long hText)
         return gs_a_szModernTitle[lLanguage];
     if (hText == GAM_C_hWaterTitle)
         return gs_a_szWaterTitle[lLanguage];
+    if (hText == GAM_C_hVegetationTitle)
+        return gs_a_szVegetationTitle[lLanguage];
 #endif /* RAYMAN2_MODERN */
 #ifdef RAYMAN2_WIDE_LEVELS
     if (hText == GAM_C_hSkinTitle)
@@ -1632,7 +1661,7 @@ char *GAM_fn_szGetAdvancedSettingsText(long hText)
 /* Whether the text is the title of one of the pages */
 ACP_tdxBool GAM_fn_bIsAdvancedSettingsTitle(const char *szText)
 {
-    static const long s_a_hTitle[] = { GAM_C_hAdvancedSettingsTitle, GAM_C_hDisplayTitle, GAM_C_hGraphicsTitle, GAM_C_hModernTitle, GAM_C_hWaterTitle, GAM_C_hSkinTitle, GAM_C_hShapesTitle,
+    static const long s_a_hTitle[] = { GAM_C_hAdvancedSettingsTitle, GAM_C_hDisplayTitle, GAM_C_hGraphicsTitle, GAM_C_hModernTitle, GAM_C_hWaterTitle, GAM_C_hVegetationTitle, GAM_C_hSkinTitle, GAM_C_hShapesTitle,
 #ifdef PS4
                                        GAM_C_hControllerTitle,
 #endif /* PS4 */

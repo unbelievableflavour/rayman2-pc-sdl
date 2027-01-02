@@ -239,32 +239,37 @@ static long GLM_fn_lGrass(void)
     return s_lAsked >= 0 ? s_lAsked : GLD_PC_lGetQuality(GLD_PC_C_lQualityGrass);
 }
 
-/* R2_IVY=0 in the environment: none on the trunks */
+/* Port Options' setting; R2_IVY=0 or 1 in the environment goes first */
 static long GLM_fn_bIvy(void)
 {
-    static long s_bIvy = -1;
+    static long s_lAsked = -2;      /* -1: nothing in the environment */
 
-    if ( s_bIvy < 0 )
+    if ( s_lAsked == -2 )
     {
         const char *szValue = SDL_getenv("R2_IVY");
 
-        s_bIvy = szValue == NULL || szValue[0] != '0';
+        s_lAsked = szValue != NULL && szValue[0] >= '0' && szValue[0] <= '1' ? szValue[0] - '0' : -1;
     }
-    return s_bIvy;
+    return s_lAsked >= 0 ? s_lAsked : GLD_PC_lGetQuality(GLD_PC_C_lQualityIvy);
 }
 
-/* R2_MOSS=0 in the environment: none on the trunks */
+/* Port Options' setting; R2_MOSS=0 or 1 in the environment goes first */
 static long GLM_fn_bMoss(void)
 {
-    static long s_bMoss = -1;
+    static long s_lAsked = -2;      /* -1: nothing in the environment */
 
-    if ( s_bMoss < 0 )
+    if ( s_lAsked == -2 )
     {
         const char *szValue = SDL_getenv("R2_MOSS");
 
-        s_bMoss = szValue == NULL || szValue[0] != '0';
+        s_lAsked = szValue != NULL && szValue[0] >= '0' && szValue[0] <= '1' ? szValue[0] - '0' : -1;
     }
-    return s_bMoss;
+    return s_lAsked >= 0 ? s_lAsked : GLD_PC_lGetQuality(GLD_PC_C_lQualityMoss);
+}
+
+static long GLM_fn_bAnyGrowth(void)
+{
+    return GLM_fn_lGrass() != 0 || GLM_fn_bIvy() || GLM_fn_bMoss();
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -2107,14 +2112,8 @@ static void GLM_fn_vStrew(void)
             if ( GLM_fn_bIsScenery(&p_stLevel->d_stObject[lObject]) && p_stLevel->d_stObject[lObject].lSector < p_stLevel->lNbSectors )
             {
                 GLM_fn_vStrewObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
-                if ( GLM_fn_bIvy() )
-                {
-                    GLM_fn_vIvyObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
-                }
-                if ( GLM_fn_bMoss() )
-                {
-                    GLM_fn_vMossObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
-                }
+                GLM_fn_vIvyObject(p_stLevel, &p_stLevel->d_stObject[lObject]);      /* all three: each can be switched on later */
+                GLM_fn_vMossObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
             }
         }
         if ( GLM_gs_lNbNew != 0 )
@@ -2253,7 +2252,7 @@ void GLM_fn_vMakeGrass(long _lColorFormat, long _lDepthFormat, long _lSamples)
 {
     static long s_bFailed = 0;
 
-    if ( GLM_fn_lGrass() == 0 || s_bFailed )
+    if ( !GLM_fn_bAnyGrowth() || s_bFailed )
     {
         return;
     }
@@ -2484,7 +2483,7 @@ long GLM_fn_bStartGrass(GLM_tdstGrassView *_p_stView, const SCT_tdstScene *_p_st
     const GLM_tdstShadow *p_stShadow = GLM_fn_p_stStrongestShadowOf(_p_stScene->hMainActor);
 
     GLM_gs_lNbGrassDraws = 0;
-    if ( GLM_fn_lGrass() == 0 || !GLM_fn_bHasBuffer(&GLM_gs_stGrassBuffer) || GLM_gs_hGrassPipeline == NULL || !GLM_fn_bHasScenery(_p_stScene) )
+    if ( !GLM_fn_bAnyGrowth() || !GLM_fn_bHasBuffer(&GLM_gs_stGrassBuffer) || GLM_gs_hGrassPipeline == NULL || !GLM_fn_bHasScenery(_p_stScene) )
     {
         return 0;
     }
@@ -2522,7 +2521,7 @@ void GLM_fn_vChooseGrass(const void *_hSector, const float *_a12_xCamera, const 
         GLM_tdstGrassDraw *p_stDraw = &GLM_gs_a_stGrassDraw[GLM_gs_lNbGrassDraws];
         float a3_xAt[3], xDistance;
 
-        if ( p_stCell->hSector != _hSector )
+        if ( p_stCell->hSector != _hSector || !(p_stCell->bMoss ? GLM_fn_bMoss() : p_stCell->bIvy ? GLM_fn_bIvy() : GLM_fn_lGrass() != 0) )
         {
             continue;
         }
@@ -2544,7 +2543,7 @@ void GLM_fn_vChooseGrass(const void *_hSector, const float *_a12_xCamera, const 
             }
         }
         xDistance = SDL_max(sqrtf(a3_xAt[0] * a3_xAt[0] + a3_xAt[1] * a3_xAt[1] + a3_xAt[2] * a3_xAt[2]) - p_stCell->xRadius, 0.0f);
-        p_stDraw->ulNb = (uint32_t)SDL_min(ceilf(GLM_fn_xShareAt(xDistance, xShare, p_stCell->bIvy) * (float)p_stCell->ulNb), (float)p_stCell->ulNb);
+        p_stDraw->ulNb = (uint32_t)SDL_min(ceilf(GLM_fn_xShareAt(xDistance, p_stCell->bIvy ? 1.0f : xShare, p_stCell->bIvy) * (float)p_stCell->ulNb), (float)p_stCell->ulNb);
         if ( p_stCell->bMoss )
         {
             p_stDraw->ulNb = xDistance < C_xMossFar ? p_stCell->ulNb : 0;      /* it is no clumps */

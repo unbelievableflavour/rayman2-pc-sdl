@@ -191,6 +191,30 @@
       "when": { "Rayman2/ModernGraphics": "1" }
     },
     {
+      "id": "modernivy",
+      "label": "Climb Leaves",
+      "group": "Modern Graphics",
+      "help": "Ivy on the vines that are climbed. With Modern Graphics only.",
+      "choices": [
+        { "label": "Off", "set": { "Rayman2/ModernIvy": "0" } },
+        { "label": "On", "set": { "Rayman2/ModernIvy": "1" } }
+      ],
+      "defaults": { "Rayman2/ModernIvy": "0" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
+      "id": "modernmoss",
+      "label": "Moss",
+      "group": "Modern Graphics",
+      "help": "Soft moss on tree trunks, stumps and rocks. With Modern Graphics only.",
+      "choices": [
+        { "label": "Off", "set": { "Rayman2/ModernMoss": "0" } },
+        { "label": "On", "set": { "Rayman2/ModernMoss": "1" } }
+      ],
+      "defaults": { "Rayman2/ModernMoss": "0" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
       "id": "modernrelief",
       "label": "Surface Depth",
       "group": "Modern Graphics",

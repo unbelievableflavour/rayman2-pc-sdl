@@ -6,6 +6,10 @@ not listed here.
 
 ## Unreleased
 
+- **New: a Vegetation page** (Port Options, Graphics; needs Modern graphics): Grass is there now, and two new settings, both off by
+  default. "Climb leaves" lets ivy grow on the vines Rayman climbs; "Moss" puts a soft layer on tree trunks, stumps and rocks.
+  The wind in the Fairy Glade is half as strong.
+
 ## v0.12.0 (2027-01-02)
 
 Water that ripples, flows and breaks on the beach with Modern graphics, and characters from your own Rayman Arena disc or Rayman 3, all

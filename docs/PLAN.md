@@ -239,7 +239,7 @@ comes first and clears the target itself: ending a pass and going on with it cos
   behind it, from the scene's depth and the world's up in camera space. Only level water seen from above: a fall lies close to its rock and would vanish. Surface kind `GLI_C_lSurfaceWater`,
   by texture name; it shines as wet things do. The water without blending (`cine_eau2`, `marais_eau4`) shows no ground, so nothing changes there.
   Costs up to 0.25 ms on the MX130 and 0.4 to 0.8 ms on the Intel UHD (Learn_30, Whale_05, Jail_10).
-- Grass (31.12.2026, `GLM_grass.c`; Port Options, on the Graphics page as the Modern one is full, and the launcher: off (default: nothing is made or drawn),
+- Grass (31.12.2026, `GLM_grass.c`; Port Options, Vegetation page with Climb leaves and Moss (`R2_IVY`, `R2_MOSS`: 0 or 1), opened from the Graphics page as the Modern one is full, and the launcher: off (default: nothing is made or drawn),
   moderate or lush, no part of Quality; `R2_GRASS=0`, `1` or `2` in the environment goes before the setting).
   - Where, by texture name: `foret_sol0_txy` (`GLI_C_lSurfaceGrass`, the forest: Learn_10 to 60, Ile_10, Ly, Rodeo, Bast, Plum_00, Mine_10), `sol_mous_*`
     (`GLI_C_lSurfaceMoss`: Seat_10, Morb_20, Water_20, Poloc, Rhop_10; the pale path in it stays free) and `cime_sol_feuill01_txy` (`GLI_C_lSurfaceAutumn`, brown:
