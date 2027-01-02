@@ -15,6 +15,8 @@
  ----------------------------------------------------------------------------------------
  */
 #include "GLM_priv.h"
+#include "GAM.h"
+#include "GAM/Basic.h"
 #include "SCT/SctScene.h"
 
 #include <SDL3/SDL.h>
@@ -70,8 +72,9 @@
 #define C_xDeepest      6.0f        /* water up to so high over it drowns it */
 #define C_lMaxPoints    2500        /* SCT_fn_bGetSceneStartColors */
 #define C_lMaxCells     16384
-#define C_xNear         9.0f        /* all of the setting's clumps up to here, none from C_xFar on */
+#define C_xNear         9.0f        /* all of the setting's clumps up to here, none from C_xFar on; shaders/GLM_Grass.vert has it too */
 #define C_xFar          62.0f
+#define C_xSheltered    0.5f        /* the part of the wind that is left between high walls and trees */
 #define C_xModerate     0.35f       /* the part of the clumps the moderate setting has */
 #define C_xSimple       20.0f       /* blades of one triangle from here on */
 #define C_xTallest      1.3f        /* a blade with all that moves it stays so near its foot */
@@ -81,6 +84,22 @@
 #define C_xWalkerReach  1.0f        /* shaders/GLM_Grass.vert C_xReach, and a little */
 #define C_xRoom         0.18f       /* so much room around them */
 #define C_xRoomBelow    0.45f       /* and this much under them: grass that would come through */
+#define C_xMossPiece    0.35f       /* the bark's faces are cut in pieces no longer than this */
+#define C_lMossCuts     64
+#define C_lMossLayers   8           /* over each other near the camera */
+#define C_xMossWidest   48.0f       /* a trunk is no wider than this on the ground plan: what is, is a wall of the level */
+#define C_xIvyDensity   18.0f       /* bunches of leaves a square unit before any is left out */
+#define C_xIvyBare      0.77f       /* of the noise: more of it, more bare places */
+#define C_xIvyAlong     0.30f       /* so much less beside the plant's stems: it grows from them */
+#define C_xIvyOnStem    0.05f       /* and so much more where they are thickest: one has to see what to climb on */
+#define C_xIvyFromStem  0.16f       /* of the texture: this near to them */
+#define C_xIvyNear      14.0f       /* as C_xNear and C_xFar; shaders/GLM_Grass.vert has them too */
+#define C_xIvyFar       70.0f
+#define C_xMossHigh     4.5f        /* it climbs so far up a standing trunk */
+#define C_xMossUpWall   6.0f        /* and so far up a wall, out of the grass at its foot */
+#define C_xMossWalked   0.35f       /* its height where one can walk, to the height at the sides */
+#define C_xMossNear     7.0f        /* as C_xNear and C_xFar; shaders/GLM_Grass.vert has them too */
+#define C_xMossFar      80.0f
 #define C_lNbBlades     6           /* shaders/GLM_Grass.vert */
 #define C_xTwoPi        6.28318531f
 
@@ -132,6 +151,8 @@ typedef struct GLM_tdstNewClump_
     GLM_tdstClump stClump;
     long          lSector;
     long          lX, lY;
+    long          bMoss;            /* 2: of a wall */
+    long          bIvy;
 } GLM_tdstNewClump;
 
 typedef struct GLM_tdstGrassCell_
@@ -140,6 +161,8 @@ typedef struct GLM_tdstGrassCell_
     uint32_t    ulFirst, ulNb;
     float       a3_xCenter[3];
     float       xRadius;
+    long        bMoss;
+    long        bIvy;
 } GLM_tdstGrassCell;
 
 typedef struct GLM_tdstGrassDraw_
@@ -148,6 +171,8 @@ typedef struct GLM_tdstGrassDraw_
     uint32_t ulDraw;
     uint32_t a_ulThing[C_lMaxCellThings];   /* their records + 1, 0: none */
     long     bSimple;
+    long     bMoss;
+    long     bIvy;
     float    xDistance;
     float    a4_xSphere[4];     /* in camera space */
     uint32_t ulLights;          /* those that reach it: in the objects' lists, the first << 16 | how many */
@@ -158,7 +183,7 @@ typedef struct GLM_tdstGrassDraw_
 typedef struct GLM_tdstGrassPush_
 {
     uint32_t ulDraw;
-    uint32_t bSimple;
+    uint32_t ulKind;            /* 1: blades of one triangle; GLM_Moss.vert: the layer << 16 | how many */
     uint32_t ulLights;
     uint32_t ulGlows;
     uint32_t a_ulThing[C_lMaxCellThings];
@@ -196,6 +221,8 @@ static long               GLM_gs_bStrewn = 0;          /* done for this level */
 static GLM_tdstBuffer     GLM_gs_stGrassBuffer;
 static size_t             GLM_gs_ulBladeIndices = 0;      /* where in it the blades' indices are, after the clumps */
 static GLM_tdxHandleToPipeline GLM_gs_hGrassPipeline = NULL;
+static GLM_tdxHandleToPipeline GLM_gs_hMossPipeline = NULL;
+static GLM_tdxHandleToPipeline GLM_gs_hIvyPipeline = NULL;
 static long GLM_gs_lGrassSamples;
 
 /* Port Options' setting: 0 none, 1 moderate, 2 lush; R2_GRASS=0, 1 or 2 in the environment goes first */
@@ -210,6 +237,34 @@ static long GLM_fn_lGrass(void)
         s_lAsked = szValue != NULL && szValue[0] >= '0' && szValue[0] <= '2' ? szValue[0] - '0' : -1;
     }
     return s_lAsked >= 0 ? s_lAsked : GLD_PC_lGetQuality(GLD_PC_C_lQualityGrass);
+}
+
+/* R2_IVY=0 in the environment: none on the trunks */
+static long GLM_fn_bIvy(void)
+{
+    static long s_bIvy = -1;
+
+    if ( s_bIvy < 0 )
+    {
+        const char *szValue = SDL_getenv("R2_IVY");
+
+        s_bIvy = szValue == NULL || szValue[0] != '0';
+    }
+    return s_bIvy;
+}
+
+/* R2_MOSS=0 in the environment: none on the trunks */
+static long GLM_fn_bMoss(void)
+{
+    static long s_bMoss = -1;
+
+    if ( s_bMoss < 0 )
+    {
+        const char *szValue = SDL_getenv("R2_MOSS");
+
+        s_bMoss = szValue == NULL || szValue[0] != '0';
+    }
+    return s_bMoss;
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -233,6 +288,14 @@ static float GLM_fn_xNext(uint32_t *_p_ulState)
 static const GLI_tdstTextureLook *GLM_fn_p_stGrassTexture(const GLI_tdstSceneMaterial *_p_stMaterial)
 {
     return _p_stMaterial->p_stTexture != NULL ? M_p_stLookOfTexture(_p_stMaterial->p_stTexture) : NULL;
+}
+
+/* the climbing plants of the forest's walls (Learn_31, Ly_10, Rodeo_60) */
+static long GLM_fn_bIsVine(const GLI_tdstSceneMaterial *_p_stMaterial)
+{
+    const GLI_tdstTextureLook *p_stLook = GLM_fn_p_stGrassTexture(_p_stMaterial);
+
+    return p_stLook != NULL && p_stLook->lSurface == GLI_C_lSurfaceVine && p_stLook->d_ucTexels != NULL;
 }
 
 /* -1: neither stops grass nor carries it: beams, glass. What is drawn with a colour key counts as solid: Murfy's stones are */
@@ -585,6 +648,31 @@ static float GLM_fn_xDepthAt(float _xX, float _xY, float _xZ, float _xMost)
         }
     }
     return xDepth;
+}
+
+/* how far the grass is below a place, _xMost: that far down is none, or something else covers it */
+static float GLM_fn_xGrassBelow(float _xX, float _xY, float _xZ, float _xMost)
+{
+    long lX = (long)floorf((_xX - GLM_gs_a2_xGridMin[0]) / C_xGrid), lY = (long)floorf((_xY - GLM_gs_a2_xGridMin[1]) / C_xGrid);
+    long lCell, i, lKind = -1;
+    float xZ, xDepth = _xMost;
+
+    if ( lX < 0 || lY < 0 || lX >= GLM_gs_a2_lGrid[0] || lY >= GLM_gs_a2_lGrid[1] )
+    {
+        return _xMost;
+    }
+    lCell = lY * GLM_gs_a2_lGrid[0] + lX;
+    for ( i = GLM_gs_d_lGridFirst[lCell] ; i < GLM_gs_d_lGridFirst[lCell + 1] ; i++ )
+    {
+        const GLM_tdstGrassFace *p_stFace = &GLM_gs_d_stFace[GLM_gs_d_lGridFace[i]];
+
+        if ( GLM_fn_bHeightOfFace(p_stFace, _xX, _xY, &xZ) && xZ < _xZ + C_xClear && _xZ - xZ < xDepth )
+        {
+            xDepth = _xZ - xZ;
+            lKind = p_stFace->lKind;
+        }
+    }
+    return lKind == C_lFaceGrass ? xDepth : _xMost;
 }
 
 /* the way a face looks, as long as twice its area; up or down */
@@ -1142,6 +1230,7 @@ static void GLM_fn_vStandClump(const GLM_tdstStrewn *_p_stFace, const float *_a3
     p_stNew->lSector = _p_stFace->lSector;
     p_stNew->lX = (long)floorf(_a3_xAt[0] / C_xCell);
     p_stNew->lY = (long)floorf(_a3_xAt[1] / C_xCell);
+    p_stNew->bMoss = p_stNew->bIvy = 0;
     GLM_gs_lNbNew++;
 }
 
@@ -1318,6 +1407,387 @@ static void GLM_fn_vStrewFace(GLM_tdstStrewn *_p_stFace)
     GLM_fn_vStrewAroundThings(_p_stFace, &ulState);
 }
 
+static float GLM_gs_xMossHigh = C_xMossHigh, GLM_gs_xMossFoot;     /* of the trunk in hand */
+static long  GLM_gs_bMossWall = 0;      /* it is no trunk but a wall */
+
+/* a trunk, fallen or standing: an object of its own, mostly bark, with no ground but the top of a fallen one */
+static long GLM_fn_bIsTrunk(long _lObject)
+{
+    float a2_xMin[2] = { 1e9f, 1e9f }, a2_xMax[2] = { -1e9f, -1e9f };
+    float xFoot = 1e9f;
+    long lFace, i, k, lNb = 0, lNbBark = 0;
+
+    for ( lFace = 0 ; lFace < GLM_gs_lNbFaces ; lFace++ )
+    {
+        const GLM_tdstGrassFace *p_stFace = &GLM_gs_d_stFace[lFace];
+
+        if ( p_stFace->lObject != _lObject )
+        {
+            continue;
+        }
+        if ( (p_stFace->lKind == C_lFaceGrass && !p_stFace->bTrunk) || p_stFace->lKind == C_lFaceWater || p_stFace->lKind == C_lFaceBank )
+        {
+            return 0;
+        }
+        lNb++;
+        lNbBark += p_stFace->lKind == C_lFaceBark || p_stFace->bTrunk;
+        for ( i = 0 ; i < 6 ; i++ )
+        {
+            k = i % 2;
+            xFoot = SDL_min(xFoot, p_stFace->a3_a3_xCorner[i / 2][2]);
+            a2_xMin[k] = SDL_min(a2_xMin[k], p_stFace->a3_a3_xCorner[i / 2][k]);
+            a2_xMax[k] = SDL_max(a2_xMax[k], p_stFace->a3_a3_xCorner[i / 2][k]);
+        }
+    }
+    GLM_gs_xMossFoot = xFoot;
+    /* up a giant's trunk the moss climbs higher */
+    GLM_gs_xMossHigh = C_xMossHigh * SDL_clamp(SDL_max(a2_xMax[0] - a2_xMin[0], a2_xMax[1] - a2_xMin[1]) / 12.0f, 1.0f, 2.5f);
+    return 6 * lNbBark >= lNb && lNbBark != 0 && SDL_max(a2_xMax[0] - a2_xMin[0], a2_xMax[1] - a2_xMin[1]) < C_xMossWidest;
+}
+
+/* smooth noise in space, 0 to 1 */
+static float GLM_fn_xNoiseAt(const float *_a3_xAt, float _xScale)
+{
+    float a3_xPart[3], xSum = 0.0f;
+    long a3_lCell[3], i, k;
+
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        a3_lCell[k] = (long)floorf(_a3_xAt[k] * _xScale);
+        a3_xPart[k] = _a3_xAt[k] * _xScale - (float)a3_lCell[k];
+        a3_xPart[k] *= a3_xPart[k] * (3.0f - 2.0f * a3_xPart[k]);
+    }
+    for ( i = 0 ; i < 8 ; i++ )
+    {
+        uint32_t ulState = 0;
+        float xShare = 1.0f;
+
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            ulState = (ulState + (uint32_t)(int32_t)(a3_lCell[k] + (i >> k & 1))) * 0x9E3779B1u;
+            xShare *= i >> k & 1 ? a3_xPart[k] : 1.0f - a3_xPart[k];
+        }
+        xSum += xShare * GLM_fn_xNext(&ulState);
+    }
+    return xSum;
+}
+
+/* how high the moss is at a place of a wall: it comes up out of the grass at the wall's foot, here higher than there */
+static float GLM_fn_xWallMossAt(const float *_a3_xAt, const float *_a3_xNormal)
+{
+    static const float s_a3_xOut[3] = { 0.4f, 1.1f, 2.2f };     /* a wall that leans back is itself below what is just before it */
+    float xFlat = sqrtf(_a3_xNormal[0] * _a3_xNormal[0] + _a3_xNormal[1] * _a3_xNormal[1]), xX, xY, xNearest = C_xMossUpWall, xShare = 0.0f, xUp, xPatch;
+    long i, lBeside;
+
+    if ( xFlat < 0.3f || _a3_xNormal[2] < -0.6f )
+    {
+        return 0.0f;
+    }
+    xX = _a3_xNormal[0] / xFlat;
+    xY = _a3_xNormal[1] / xFlat;
+    /* beside the place too: where the grass ends the moss does not stop at once */
+    for ( lBeside = -1 ; lBeside <= 1 ; lBeside++ )
+    {
+        float xBelow = C_xMossUpWall;
+
+        for ( i = 0 ; i < 3 ; i++ )
+        {
+            xBelow = SDL_min(xBelow, GLM_fn_xGrassBelow(_a3_xAt[0] + s_a3_xOut[i] * xX - 1.3f * (float)lBeside * xY, _a3_xAt[1] + s_a3_xOut[i] * xY + 1.3f * (float)lBeside * xX,
+                                                        _a3_xAt[2] + 0.3f, C_xMossUpWall));
+        }
+        xShare += xBelow < C_xMossUpWall ? 1.0f / 3.0f : 0.0f;
+        xNearest = SDL_min(xNearest, xBelow);
+    }
+    if ( xShare == 0.0f )
+    {
+        return 0.0f;
+    }
+    xUp = SDL_max(xNearest - 0.3f, 0.0f) / (C_xMossUpWall * (0.40f + 0.90f * GLM_fn_xNoiseAt(_a3_xAt, 0.22f)));
+    xPatch = 0.42f * GLM_fn_xNoiseAt(_a3_xAt, 0.55f) + 0.33f * GLM_fn_xNoiseAt(_a3_xAt, 1.7f) + 0.25f * GLM_fn_xNoiseAt(_a3_xAt, 5.3f);
+    return SDL_clamp((xPatch + 0.05f - 0.60f * xUp - 0.35f * (1.0f - xShare)) * 2.2f, 0.0f, 1.0f);
+}
+
+/* how high the moss is at a place of a trunk, 0: bare bark. It grows in patches, thickest at the foot of a standing trunk */
+static float GLM_fn_xMossAt(const float *_a3_xAt, const float *_a3_xNormal)
+{
+    float xPatch = 0.42f * GLM_fn_xNoiseAt(_a3_xAt, 0.55f) + 0.33f * GLM_fn_xNoiseAt(_a3_xAt, 1.7f) + 0.25f * GLM_fn_xNoiseAt(_a3_xAt, 5.3f), xBare = 0.36f, xHeight;
+    float xUp = GLM_gs_xMossHigh;
+
+    if ( _a3_xNormal[2] < -0.5f )
+    {
+        return 0.0f;        /* the underside is in the dark */
+    }
+    /* what is down there, just before the bark */
+    if ( fabsf(_a3_xNormal[2]) < C_xUpCosine )
+    {
+        xUp = GLM_fn_xDepthAt(_a3_xAt[0] + 0.5f * _a3_xNormal[0], _a3_xAt[1] + 0.5f * _a3_xNormal[1], _a3_xAt[2], 100.0f);
+        if ( xUp < -0.1f )
+        {
+            return 0.0f;    /* under the ground */
+        }
+        if ( GLM_gs_xMossHigh > C_xMossHigh )
+        {
+            xUp = SDL_max(xUp, _a3_xAt[2] - GLM_gs_xMossFoot);      /* a giant's foot is so wide that its own bark is what is down there */
+        }
+        xBare = xUp < 100.0f ? 0.20f + 0.45f * xUp / GLM_gs_xMossHigh : xBare;
+    }
+    xHeight = SDL_clamp((xPatch - xBare) * 5.0f, 0.0f, 1.0f);
+    /* low where one can walk */
+    return xHeight * (1.0f + (C_xMossWalked - 1.0f) * SDL_clamp((_a3_xNormal[2] - 0.55f) * 4.0f, 0.0f, 1.0f));
+}
+
+/* a face of a trunk, cut in small ones with the moss's height at each corner: three records each, in order */
+static void GLM_fn_vMossFace(const GLM_tdstStrewn *_p_stFace, const float (*_a3_a3_xNormal)[3])
+{
+    static const float s_a2_a3_xGreen[2][3] = { { 0.24f, 0.37f, 0.08f }, { 0.60f, 0.68f, 0.14f } };    /* in the shade, and young */
+    float xLongest = 0.0f;
+    static float s_a_a_xHeight[C_lMossCuts + 1][C_lMossCuts + 1];      /* six small faces share a corner */
+    long i, k, m, lCut, lRow, lAt, lUp;
+
+    for ( m = 0 ; m < 3 ; m++ )
+    {
+        float xLength = 0.0f;
+
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            float x = _p_stFace->a3_a3_xCorner[(m + 1) % 3][k] - _p_stFace->a3_a3_xCorner[m][k];
+
+            xLength += x * x;
+        }
+        xLongest = SDL_max(xLongest, sqrtf(xLength));
+    }
+    lCut = SDL_clamp((long)ceilf(xLongest / C_xMossPiece), 1, C_lMossCuts);
+    for ( lRow = 0 ; lRow <= lCut ; lRow++ )
+    {
+        for ( lAt = 0 ; lAt <= lCut ; lAt++ )
+        {
+            s_a_a_xHeight[lRow][lAt] = -1.0f;
+        }
+    }
+    for ( lRow = 0 ; lRow < lCut ; lRow++ )
+    {
+        for ( lAt = 0 ; lAt < 2 * (lCut - lRow) - 1 ; lAt++ )
+        {
+            GLM_tdstClump a3_stCorner[3];
+            float a2_xCenter[2] = { 0.0f, 0.0f };
+            long bAny = 0;
+
+            lUp = lAt % 2;      /* between two that stand one hangs */
+            for ( i = 0 ; i < 3 ; i++ )
+            {
+                static const long s_a2_a3_a2_lCorner[2][3][2] = { { { 0, 0 }, { 1, 0 }, { 0, 1 } }, { { 1, 0 }, { 1, 1 }, { 0, 1 } } };
+                float xB = (float)(lAt / 2 + s_a2_a3_a2_lCorner[lUp][i][0]) / (float)lCut, xC = (float)(lRow + s_a2_a3_a2_lCorner[lUp][i][1]) / (float)lCut;
+                float a3_xShare[3] = { 1.0f - xB - xC, xB, xC }, a3_xAt[3] = { 0.0f, 0.0f, 0.0f }, a3_xLight[3] = { 0.0f, 0.0f, 0.0f }, a3_xNormal[3] = { 0.0f, 0.0f, 0.0f };
+                float a3_xColor[3], xLength, xHeight, xYoung, *p_xHeight;
+
+                for ( m = 0 ; m < 3 ; m++ )
+                {
+                    for ( k = 0 ; k < 3 ; k++ )
+                    {
+                        a3_xAt[k] += a3_xShare[m] * _p_stFace->a3_a3_xCorner[m][k];
+                        a3_xLight[k] += a3_xShare[m] * _p_stFace->a3_a3_xColor[m][k];
+                        a3_xNormal[k] += a3_xShare[m] * _a3_a3_xNormal[m][k];
+                    }
+                }
+                xLength = SDL_max(sqrtf(a3_xNormal[0] * a3_xNormal[0] + a3_xNormal[1] * a3_xNormal[1] + a3_xNormal[2] * a3_xNormal[2]), 1e-6f);
+                for ( k = 0 ; k < 3 ; k++ )
+                {
+                    a3_xNormal[k] /= xLength;
+                }
+                p_xHeight = &s_a_a_xHeight[lRow + s_a2_a3_a2_lCorner[lUp][i][1]][lAt / 2 + s_a2_a3_a2_lCorner[lUp][i][0]];
+                if ( *p_xHeight < 0.0f )
+                {
+                    *p_xHeight = GLM_gs_bMossWall ? GLM_fn_xWallMossAt(a3_xAt, a3_xNormal) : GLM_fn_xMossAt(a3_xAt, a3_xNormal);
+                }
+                xHeight = *p_xHeight;
+                bAny |= xHeight > 0.0f;
+                xYoung = SDL_clamp(1.6f * GLM_fn_xNoiseAt(a3_xAt, 1.1f) - 0.3f, 0.0f, 1.0f);
+                for ( k = 0 ; k < 3 ; k++ )
+                {
+                    a3_xColor[k] = s_a2_a3_xGreen[0][k] + xYoung * (s_a2_a3_xGreen[1][k] - s_a2_a3_xGreen[0][k]);
+                }
+                if ( GLM_gs_bMossWall && _p_stFace->p_stTexture != NULL && xHeight > 0.0f )
+                {
+                    /* thin it is as the wall is, thicker it is green, and never lighter than the wall: nobody sees where it begins */
+                    static const float s_a3_xGreen[3] = { 0.80f, 1.25f, 0.42f };
+                    GLM_tdstGround stGround;
+                    float a3_xThere[3], xLight, xGreen = 0.20f + 0.45f * xHeight;
+
+                    GLM_fn_bPlaceOnFace(a3_xThere, &stGround, _p_stFace, a3_xShare);
+                    xLight = 0.30f * stGround.a3_xTexel[0] + 0.59f * stGround.a3_xTexel[1] + 0.11f * stGround.a3_xTexel[2];
+                    for ( k = 0 ; k < 3 ; k++ )
+                    {
+                        a3_xColor[k] = (0.86f + 0.25f * xYoung * xHeight) * (stGround.a3_xTexel[k] + xGreen * (xLight * s_a3_xGreen[k] - stGround.a3_xTexel[k]));
+                    }
+                }
+                else if ( _p_stFace->p_stTexture != NULL )
+                {
+                    /* the ground's texture shows through: the moss has its colour there */
+                    GLM_tdstGround stGround;
+                    float a3_xThere[3];
+
+                    GLM_fn_bPlaceOnFace(a3_xThere, &stGround, _p_stFace, a3_xShare);
+                    for ( k = 0 ; k < 3 ; k++ )
+                    {
+                        a3_xColor[k] = (0.9f + 0.5f * xYoung) * stGround.a3_xTexel[k] + 0.12f * a3_xColor[k];
+                    }
+                }
+                memset(&a3_stCorner[i], 0, sizeof(a3_stCorner[i]));
+                memcpy(a3_stCorner[i].a3_xPosition, a3_xAt, sizeof(a3_xAt));
+                a3_stCorner[i].ulNormal = GLM_fn_ulPackNormal(a3_xNormal, xHeight);
+                a3_stCorner[i].ulColor = GLM_fn_ulPackColor(a3_xColor, GLM_gs_bMossWall ? 1.0f : 0.0f);
+                a3_stCorner[i].ulLight = GLM_fn_ulPackColor(a3_xLight, SDL_clamp(0.5f * _p_stFace->xLightMul, 0.0f, 1.0f));
+                a2_xCenter[0] += a3_xAt[0] / 3.0f;
+                a2_xCenter[1] += a3_xAt[1] / 3.0f;
+            }
+            for ( i = 0 ; i < 3 && bAny ; i++ )
+            {
+                GLM_tdstNewClump *p_stNew;
+
+                if ( !GLM_fn_bRoomForClump() )
+                {
+                    GLM_gs_lNbNew -= i;     /* whole faces only */
+                    return;
+                }
+                p_stNew = &GLM_gs_d_stNew[GLM_gs_lNbNew];
+                p_stNew->stClump = a3_stCorner[i];
+                p_stNew->stClump.ulSeed = (uint32_t)GLM_gs_lNbNew;      /* the order stays */
+                p_stNew->lSector = _p_stFace->lSector;
+                p_stNew->lX = (long)floorf(a2_xCenter[0] / C_xCell);
+                p_stNew->lY = (long)floorf(a2_xCenter[1] / C_xCell);
+                p_stNew->bMoss = GLM_gs_bMossWall ? 2 : 1;
+                p_stNew->bIvy = 0;
+                GLM_gs_lNbNew++;
+            }
+        }
+    }
+}
+
+/* of a trunk's own: a tall one's upper half has another texture than its foot, which is no C_lFaceBark */
+static long GLM_fn_bCarriesMoss(const GLI_tdstSceneMaterial *_p_stMaterial)
+{
+    long lKind = GLM_fn_lKindOfFaces(_p_stMaterial);
+
+    return lKind == C_lFaceGrass || lKind == C_lFaceBark || (lKind == C_lFaceSolid && !(_p_stMaterial->ulFlags & GLI_C_ulSceneAlphaTest));
+}
+
+static long GLM_fn_bMossyWall(const GLI_tdstSceneMaterial *_p_stMaterial)
+{
+    const GLI_tdstTextureLook *p_stLook = GLM_fn_p_stGrassTexture(_p_stMaterial);
+
+    return GLM_fn_lKindOfFaces(_p_stMaterial) == C_lFaceBark || (GLM_fn_bCarriesMoss(_p_stMaterial) && p_stLook != NULL && p_stLook->lSurface == GLI_C_lSurfaceRock);
+}
+
+/* each point's normal: the mean of the faces that carry moss there */
+static void GLM_fn_vMossNormals(float (*_d_a3_xOut)[3], const SCT_tdstScene *_p_stLevel, const SCT_tdstSceneObject *_p_stObject)
+{
+    const float *a16_xM = _p_stObject->stMatrix.a16_xValue;
+    long lElement, lFace, i, k;
+
+    memset(_d_a3_xOut, 0, (size_t)_p_stObject->p_stGeo->xNbPoints * sizeof(*_d_a3_xOut));
+    for ( lElement = 0 ; lElement < _p_stObject->lNbElements ; lElement++ )
+    {
+        const SCT_tdstSceneElement *p_stElement = &_p_stLevel->d_stElement[_p_stObject->lFirstElement + lElement];
+        const GEO_tdstElementIndexedTriangles *p_stTriangles = GLM_fn_p_stTrianglesOf(_p_stObject, p_stElement);
+        long bMoss = GLM_fn_bCarriesMoss(&p_stElement->stMaterial);
+
+        for ( lFace = 0 ; p_stTriangles != NULL && bMoss && lFace < p_stTriangles->xNbFaces ; lFace++ )
+        {
+            const MTH3D_tdstVector *p_stNormal = &p_stTriangles->d_stListOfFacesNormals[lFace];
+
+            for ( i = 0 ; i < 3 ; i++ )
+            {
+                for ( k = 0 ; k < 3 ; k++ )
+                {
+                    _d_a3_xOut[p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]][k] +=
+                        a16_xM[k] * p_stNormal->xX + a16_xM[4 + k] * p_stNormal->xY + a16_xM[8 + k] * p_stNormal->xZ;
+                }
+            }
+        }
+    }
+}
+
+/* moss on a trunk's bark, and on the ground's texture on top of a fallen one; on a wall that stands in grass, at its foot */
+static void GLM_fn_vMossObject(const SCT_tdstScene *_p_stLevel, const SCT_tdstSceneObject *_p_stObject)
+{
+    static ISI_tdstColor s_a_stColor[C_lMaxPoints];
+    static float s_a_a3_xNormal[C_lMaxPoints][3];
+    long lElement, lFace, i, k;
+
+    GLM_gs_bMossWall = !GLM_fn_bIsTrunk((long)(_p_stObject - _p_stLevel->d_stObject));
+    for ( lElement = 0 ; GLM_gs_bMossWall && lElement < _p_stObject->lNbElements ; lElement++ )
+    {
+        if ( GLM_fn_bMossyWall(&_p_stLevel->d_stElement[_p_stObject->lFirstElement + lElement].stMaterial) )
+        {
+            break;
+        }
+    }
+    if ( (GLM_gs_bMossWall && lElement == _p_stObject->lNbElements) || !SCT_fn_bGetSceneStartColors(_p_stObject, s_a_stColor) )
+    {
+        return;
+    }
+    GLM_fn_vMossNormals(s_a_a3_xNormal, _p_stLevel, _p_stObject);
+    for ( lElement = 0 ; lElement < _p_stObject->lNbElements ; lElement++ )
+    {
+        const SCT_tdstSceneElement *p_stElement = &_p_stLevel->d_stElement[_p_stObject->lFirstElement + lElement];
+        const GEO_tdstElementIndexedTriangles *p_stTriangles = GLM_fn_p_stTrianglesOf(_p_stObject, p_stElement);
+        const GLI_tdstTextureLook *p_stLook = GLM_fn_p_stGrassTexture(&p_stElement->stMaterial);
+        long bTexels = p_stTriangles != NULL && p_stTriangles->xNbElementUV > 0 && p_stLook != NULL && p_stLook->d_ucTexels != NULL
+                       && (GLM_gs_bMossWall || GLM_fn_lKindOfFaces(&p_stElement->stMaterial) == C_lFaceGrass);
+        GEO_tdstColor stAmbient, stMul, stAdd;
+
+        if ( p_stTriangles == NULL || !(GLM_gs_bMossWall ? GLM_fn_bMossyWall(&p_stElement->stMaterial) : GLM_fn_bCarriesMoss(&p_stElement->stMaterial)) )
+        {
+            continue;
+        }
+        memset(&stAmbient, 0, sizeof(stAmbient));
+        GLI_fn_vGetSceneMaterialColors(&p_stElement->stMaterial, &stAmbient, &stMul, &stAdd);
+        for ( lFace = 0 ; lFace < p_stTriangles->xNbFaces ; lFace++ )
+        {
+            float a3_a3_xCorner[3][3], a3_a3_xColor[3][3], a3_a2_xUV[3][2], a3_a3_xNormal[3][3], xLength;
+            const float *a16_xM = _p_stObject->stMatrix.a16_xValue;
+            const MTH3D_tdstVector *p_stNormal = &p_stTriangles->d_stListOfFacesNormals[lFace];
+            GLM_tdstStrewn stFace;
+
+            memset(&stFace, 0, sizeof(stFace));
+            for ( k = 0 ; k < 3 ; k++ )
+            {
+                stFace.a3_xNormal[k] = a16_xM[k] * p_stNormal->xX + a16_xM[4 + k] * p_stNormal->xY + a16_xM[8 + k] * p_stNormal->xZ;
+            }
+            xLength = sqrtf(stFace.a3_xNormal[0] * stFace.a3_xNormal[0] + stFace.a3_xNormal[1] * stFace.a3_xNormal[1] + stFace.a3_xNormal[2] * stFace.a3_xNormal[2]);
+            if ( !(xLength > 1e-6f) )
+            {
+                continue;
+            }
+            for ( i = 0 ; i < 3 ; i++ )
+            {
+                const ISI_tdstColor *p_stColor = &s_a_stColor[p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]];
+
+                stFace.a3_xNormal[i] /= xLength;
+                memcpy(a3_a3_xNormal[i], s_a_a3_xNormal[p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]], sizeof(a3_a3_xNormal[i]));
+                if ( bTexels )
+                {
+                    const ACP_tdst2DUVValues *p_stUV = &p_stTriangles->d_stListOfElementUV[p_stTriangles->d_stListOfFacesTripledIndexUV[lFace].a3_xIndex[i]];
+
+                    a3_a2_xUV[i][0] = (p_stUV->xU + p_stElement->stMaterial.a2_xAddUV[0]) * p_stElement->stMaterial.a2_xScaleUV[0];
+                    a3_a2_xUV[i][1] = (p_stUV->xV + p_stElement->stMaterial.a2_xAddUV[1]) * p_stElement->stMaterial.a2_xScaleUV[1];
+                    stFace.p_stTexture = p_stLook;
+                }
+                GLM_fn_vCornerInWorld(a3_a3_xCorner[i], _p_stObject, p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]);
+                a3_a3_xColor[i][0] = SDL_clamp(((float)p_stColor->xRed / 256.0f * stMul.xR + stAdd.xR) * (512.0f / 255.0f), 0.0f, 1.0f);
+                a3_a3_xColor[i][1] = SDL_clamp(((float)p_stColor->xGreen / 256.0f * stMul.xG + stAdd.xG) * (512.0f / 255.0f), 0.0f, 1.0f);
+                a3_a3_xColor[i][2] = SDL_clamp(((float)p_stColor->xBlue / 256.0f * stMul.xB + stAdd.xB) * (512.0f / 255.0f), 0.0f, 1.0f);
+            }
+            stFace.a3_a3_xCorner = (const float (*)[3])a3_a3_xCorner;
+            stFace.a3_a3_xColor = (const float (*)[3])a3_a3_xColor;
+            stFace.a3_a2_xUV = (const float (*)[2])a3_a2_xUV;
+            stFace.xLightMul = SDL_max(stMul.xR, SDL_max(stMul.xG, stMul.xB));
+            stFace.lSector = _p_stObject->lSector;
+            GLM_fn_vMossFace(&stFace, (const float (*)[3])a3_a3_xNormal);
+        }
+    }
+}
+
 static void GLM_fn_vStrewObject(const SCT_tdstScene *_p_stLevel, const SCT_tdstSceneObject *_p_stObject)
 {
     static ISI_tdstColor s_a_stColor[C_lMaxPoints];
@@ -1388,12 +1858,178 @@ static void GLM_fn_vStrewObject(const SCT_tdstScene *_p_stLevel, const SCT_tdstS
     }
 }
 
+/* how much of the picture of a climbing plant is its stems, around a place in it: 0 to 1 */
+static float GLM_fn_xVineAt(const GLI_tdstTextureLook *_p_stLook, float _xU, float _xV)
+{
+    long i, lNb = 0;
+
+    for ( i = 0 ; i < 16 ; i++ )
+    {
+        float xAway = C_xIvyFromStem * sqrtf(((float)i + 0.5f) / 16.0f), xTurn = 2.39996f * (float)i;
+        long lX = (long)floorf((_xU + xAway * cosf(xTurn)) * (float)_p_stLook->lWidth) % _p_stLook->lWidth;
+        long lY = (long)floorf((_xV + xAway * sinf(xTurn)) * (float)_p_stLook->lHeight) % _p_stLook->lHeight;
+
+        lX += lX < 0 ? _p_stLook->lWidth : 0;
+        lY += lY < 0 ? _p_stLook->lHeight : 0;
+        lNb += _p_stLook->d_ucTexels[4 * (lY * _p_stLook->lWidth + lX) + 3] > 127;
+    }
+    return (float)lNb / 16.0f;
+}
+
+/* how large the leaves are at a place of a wall, 0: none. Here and there is a gap, so the climbing plants and the wall show */
+static float GLM_fn_xIvyAt(const float *_a3_xAt, float _xVine)
+{
+    float xPatch = 0.10f * GLM_fn_xNoiseAt(_a3_xAt, 0.45f) + 0.65f * GLM_fn_xNoiseAt(_a3_xAt, 0.7f) + 0.25f * GLM_fn_xNoiseAt(_a3_xAt, 2.3f);
+    float xSize = (xPatch + C_xIvyAlong * SDL_min(2.5f * _xVine, 1.0f) - C_xIvyOnStem * SDL_clamp(3.0f * _xVine - 1.7f, 0.0f, 1.0f) - C_xIvyBare) * 6.0f;
+
+    return xSize <= 0.0f ? 0.0f : SDL_min(0.55f + xSize, 1.0f);
+}
+
+static void GLM_fn_vIvyFace(const GLM_tdstStrewn *_p_stFace)
+{
+    static const float s_a2_a3_xGreen[2][3] = { { 0.13f, 0.34f, 0.10f }, { 0.50f, 0.72f, 0.20f } };    /* old, and young */
+    float a3_xU[3], a3_xV[3], a3_xCross[3], xLength;
+    uint32_t ulState = 1;
+    long i, k, m, lNb;
+
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        a3_xU[k] = _p_stFace->a3_a3_xCorner[1][k] - _p_stFace->a3_a3_xCorner[0][k];
+        a3_xV[k] = _p_stFace->a3_a3_xCorner[2][k] - _p_stFace->a3_a3_xCorner[0][k];
+    }
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        a3_xCross[k] = a3_xU[(k + 1) % 3] * a3_xV[(k + 2) % 3] - a3_xU[(k + 2) % 3] * a3_xV[(k + 1) % 3];
+    }
+    xLength = sqrtf(a3_xCross[0] * a3_xCross[0] + a3_xCross[1] * a3_xCross[1] + a3_xCross[2] * a3_xCross[2]);
+    for ( k = 0 ; k < 9 ; k++ )
+    {
+        ulState = ulState * 31u + (uint32_t)(int32_t)floorf(_p_stFace->a3_a3_xCorner[k / 3][k % 3] * 64.0f + 0.5f);
+    }
+    lNb = (long)SDL_min(0.5f * xLength * C_xIvyDensity + GLM_fn_xNext(&ulState), (float)C_lMaxPerFace);
+    for ( i = 0 ; i < lNb && GLM_fn_bRoomForClump() ; i++ )
+    {
+        GLM_tdstNewClump *p_stNew = &GLM_gs_d_stNew[GLM_gs_lNbNew];
+        float xRoot = sqrtf(GLM_fn_xNext(&ulState)), xOther = GLM_fn_xNext(&ulState), xHeight, xYoung;
+        float a3_xShare[3] = { 1.0f - xRoot, xRoot * (1.0f - xOther), xRoot * xOther }, a3_xAt[3] = { 0.0f, 0.0f, 0.0f }, a3_xLight[3] = { 0.0f, 0.0f, 0.0f }, a3_xColor[3];
+        float a2_xUV[2] = { 0.0f, 0.0f };
+        uint32_t ulSeed = GLM_fn_ulNext(&ulState);
+
+        for ( m = 0 ; m < 3 ; m++ )
+        {
+            for ( k = 0 ; k < 3 ; k++ )
+            {
+                a3_xAt[k] += a3_xShare[m] * _p_stFace->a3_a3_xCorner[m][k];
+                a3_xLight[k] += a3_xShare[m] * _p_stFace->a3_a3_xColor[m][k];
+            }
+            a2_xUV[0] += a3_xShare[m] * _p_stFace->a3_a2_xUV[m][0];
+            a2_xUV[1] += a3_xShare[m] * _p_stFace->a3_a2_xUV[m][1];
+        }
+        xHeight = GLM_fn_xIvyAt(a3_xAt, GLM_fn_xVineAt(_p_stFace->p_stTexture, a2_xUV[0], a2_xUV[1]));
+        if ( xHeight <= 0.0f )
+        {
+            continue;
+        }
+        xYoung = 0.55f * GLM_fn_xNoiseAt(a3_xAt, 0.8f) * GLM_fn_xNext(&ulState);
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            a3_xColor[k] = s_a2_a3_xGreen[0][k] + xYoung * (s_a2_a3_xGreen[1][k] - s_a2_a3_xGreen[0][k]);
+        }
+        memcpy(p_stNew->stClump.a3_xPosition, a3_xAt, sizeof(a3_xAt));
+        p_stNew->stClump.ulNormal = GLM_fn_ulPackNormal(_p_stFace->a3_xNormal, xHeight);
+        p_stNew->stClump.ulColor = GLM_fn_ulPackColor(a3_xColor, 0.0f);
+        p_stNew->stClump.ulLight = GLM_fn_ulPackColor(a3_xLight, SDL_clamp(0.5f * _p_stFace->xLightMul, 0.0f, 1.0f));
+        p_stNew->stClump.ulSeed = ulSeed;
+        p_stNew->lSector = _p_stFace->lSector;
+        p_stNew->lX = (long)floorf(a3_xAt[0] / C_xCell);
+        p_stNew->lY = (long)floorf(a3_xAt[1] / C_xCell);
+        p_stNew->bIvy = 1;
+        p_stNew->bMoss = 0;
+        GLM_gs_lNbNew++;
+    }
+}
+
+/* ivy on what the forest has to climb on */
+static void GLM_fn_vIvyObject(const SCT_tdstScene *_p_stLevel, const SCT_tdstSceneObject *_p_stObject)
+{
+    static ISI_tdstColor s_a_stColor[C_lMaxPoints];
+    long lElement, lFace, i, k;
+
+    for ( lElement = 0 ; lElement < _p_stObject->lNbElements ; lElement++ )
+    {
+        if ( GLM_fn_bIsVine(&_p_stLevel->d_stElement[_p_stObject->lFirstElement + lElement].stMaterial) )
+        {
+            break;
+        }
+    }
+    if ( lElement == _p_stObject->lNbElements || !SCT_fn_bGetSceneStartColors(_p_stObject, s_a_stColor) )
+    {
+        return;
+    }
+    for ( lElement = 0 ; lElement < _p_stObject->lNbElements ; lElement++ )
+    {
+        const SCT_tdstSceneElement *p_stElement = &_p_stLevel->d_stElement[_p_stObject->lFirstElement + lElement];
+        const GEO_tdstElementIndexedTriangles *p_stTriangles = GLM_fn_p_stTrianglesOf(_p_stObject, p_stElement);
+        GEO_tdstColor stAmbient, stMul, stAdd;
+
+        if ( p_stTriangles == NULL || !GLM_fn_bIsVine(&p_stElement->stMaterial) || p_stTriangles->xNbElementUV <= 0 )
+        {
+            continue;
+        }
+        memset(&stAmbient, 0, sizeof(stAmbient));
+        GLI_fn_vGetSceneMaterialColors(&p_stElement->stMaterial, &stAmbient, &stMul, &stAdd);
+        for ( lFace = 0 ; lFace < p_stTriangles->xNbFaces ; lFace++ )
+        {
+            float a3_a3_xCorner[3][3], a3_a3_xColor[3][3], a3_a2_xUV[3][2], xLength;
+            const float *a16_xM = _p_stObject->stMatrix.a16_xValue;
+            const MTH3D_tdstVector *p_stNormal = &p_stTriangles->d_stListOfFacesNormals[lFace];
+            GLM_tdstStrewn stFace;
+
+            memset(&stFace, 0, sizeof(stFace));
+            for ( k = 0 ; k < 3 ; k++ )
+            {
+                stFace.a3_xNormal[k] = a16_xM[k] * p_stNormal->xX + a16_xM[4 + k] * p_stNormal->xY + a16_xM[8 + k] * p_stNormal->xZ;
+            }
+            xLength = sqrtf(stFace.a3_xNormal[0] * stFace.a3_xNormal[0] + stFace.a3_xNormal[1] * stFace.a3_xNormal[1] + stFace.a3_xNormal[2] * stFace.a3_xNormal[2]);
+            if ( !(xLength > 1e-6f) )
+            {
+                continue;
+            }
+            for ( i = 0 ; i < 3 ; i++ )
+            {
+                const ISI_tdstColor *p_stColor = &s_a_stColor[p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]];
+
+                stFace.a3_xNormal[i] /= xLength;
+                {
+                    const ACP_tdst2DUVValues *p_stUV = &p_stTriangles->d_stListOfElementUV[p_stTriangles->d_stListOfFacesTripledIndexUV[lFace].a3_xIndex[i]];
+
+                    a3_a2_xUV[i][0] = (p_stUV->xU + p_stElement->stMaterial.a2_xAddUV[0]) * p_stElement->stMaterial.a2_xScaleUV[0];
+                    a3_a2_xUV[i][1] = (p_stUV->xV + p_stElement->stMaterial.a2_xAddUV[1]) * p_stElement->stMaterial.a2_xScaleUV[1];
+                }
+                GLM_fn_vCornerInWorld(a3_a3_xCorner[i], _p_stObject, p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]);
+                a3_a3_xColor[i][0] = SDL_clamp(((float)p_stColor->xRed / 256.0f * stMul.xR + stAdd.xR) * (512.0f / 255.0f), 0.0f, 1.0f);
+                a3_a3_xColor[i][1] = SDL_clamp(((float)p_stColor->xGreen / 256.0f * stMul.xG + stAdd.xG) * (512.0f / 255.0f), 0.0f, 1.0f);
+                a3_a3_xColor[i][2] = SDL_clamp(((float)p_stColor->xBlue / 256.0f * stMul.xB + stAdd.xB) * (512.0f / 255.0f), 0.0f, 1.0f);
+            }
+            stFace.p_stTexture = GLM_fn_p_stGrassTexture(&p_stElement->stMaterial);
+            stFace.a3_a3_xCorner = (const float (*)[3])a3_a3_xCorner;
+            stFace.a3_a3_xColor = (const float (*)[3])a3_a3_xColor;
+            stFace.a3_a2_xUV = (const float (*)[2])a3_a2_xUV;
+            stFace.xLightMul = SDL_max(stMul.xR, SDL_max(stMul.xG, stMul.xB));
+            stFace.lSector = _p_stObject->lSector;
+            GLM_fn_vIvyFace(&stFace);
+        }
+    }
+}
+
 /* by sector and cell, in one by the seed: the rank */
 static int SDLCALL GLM_fn_iCompareClumps(const void *_p_vA, const void *_p_vB)
 {
     const GLM_tdstNewClump *p_stA = (const GLM_tdstNewClump *)_p_vA, *p_stB = (const GLM_tdstNewClump *)_p_vB;
 
     if ( p_stA->lSector != p_stB->lSector ) return p_stA->lSector < p_stB->lSector ? -1 : 1;
+    if ( p_stA->bMoss != p_stB->bMoss ) return p_stA->bMoss < p_stB->bMoss ? -1 : 1;
+    if ( p_stA->bIvy != p_stB->bIvy ) return p_stA->bIvy < p_stB->bIvy ? -1 : 1;
     if ( p_stA->lY != p_stB->lY ) return p_stA->lY < p_stB->lY ? -1 : 1;
     if ( p_stA->lX != p_stB->lX ) return p_stA->lX < p_stB->lX ? -1 : 1;
     if ( p_stA->stClump.ulSeed != p_stB->stClump.ulSeed ) return p_stA->stClump.ulSeed < p_stB->stClump.ulSeed ? -1 : 1;
@@ -1442,10 +2078,12 @@ static void GLM_fn_vSortClumps(const SCT_tdstScene *_p_stLevel)
         const GLM_tdstNewClump *p_stNew = &GLM_gs_d_stNew[i], *p_stNext = p_stNew + 1;
 
         GLM_gs_d_stClump[i] = p_stNew->stClump;
-        if ( (i + 1 == GLM_gs_lNbNew || p_stNext->lSector != p_stNew->lSector || p_stNext->lX != p_stNew->lX || p_stNext->lY != p_stNew->lY)
+        if ( (i + 1 == GLM_gs_lNbNew || p_stNext->lSector != p_stNew->lSector || p_stNext->lX != p_stNew->lX || p_stNext->lY != p_stNew->lY || p_stNext->bMoss != p_stNew->bMoss || p_stNext->bIvy != p_stNew->bIvy)
              && GLM_gs_lNbGrassCells < C_lMaxCells )
         {
             GLM_gs_a_stGrassCell[GLM_gs_lNbGrassCells].hSector = _p_stLevel->d_stSector[p_stNew->lSector].hSprObj;
+            GLM_gs_a_stGrassCell[GLM_gs_lNbGrassCells].bMoss = p_stNew->bMoss;
+            GLM_gs_a_stGrassCell[GLM_gs_lNbGrassCells].bIvy = p_stNew->bIvy;
             GLM_fn_vMakeCell(&GLM_gs_a_stGrassCell[GLM_gs_lNbGrassCells++], lFirst, i + 1 - lFirst);
             lFirst = i + 1;
         }
@@ -1469,6 +2107,14 @@ static void GLM_fn_vStrew(void)
             if ( GLM_fn_bIsScenery(&p_stLevel->d_stObject[lObject]) && p_stLevel->d_stObject[lObject].lSector < p_stLevel->lNbSectors )
             {
                 GLM_fn_vStrewObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
+                if ( GLM_fn_bIvy() )
+                {
+                    GLM_fn_vIvyObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
+                }
+                if ( GLM_fn_bMoss() )
+                {
+                    GLM_fn_vMossObject(p_stLevel, &p_stLevel->d_stObject[lObject]);
+                }
             }
         }
         if ( GLM_gs_lNbNew != 0 )
@@ -1511,6 +2157,8 @@ void GLM_fn_vCloseGrass(void)
 {
     GLM_fn_vDropBuffer(&GLM_gs_stGrassBuffer);
     GLM_fn_vDropPipeline(&GLM_gs_hGrassPipeline);
+    GLM_fn_vDropPipeline(&GLM_gs_hMossPipeline);
+    GLM_fn_vDropPipeline(&GLM_gs_hIvyPipeline);
     GLM_gs_lNbGrassDraws = 0;
 }
 
@@ -1520,6 +2168,7 @@ static long GLM_fn_bMakeGrassPipeline(long _lColorFormat, long _lDepthFormat, lo
         { 0, 0, GLM_C_lType4Floats, 0 }, { 1, 0, GLM_C_lType4SignedBytes, offsetof(GLM_tdstClump, ulNormal) },
         { 2, 0, GLM_C_lType4Bytes, offsetof(GLM_tdstClump, ulColor) }, { 3, 0, GLM_C_lTypeWord, offsetof(GLM_tdstClump, ulSeed) },
         { 4, 0, GLM_C_lType4Bytes, offsetof(GLM_tdstClump, ulLight) } };
+    const GLM_tdstAttribute a4_stMoss[4] = { a5_stAttribute[0], a5_stAttribute[1], a5_stAttribute[2], a5_stAttribute[4] };
     GLM_tdstPipelineDesc stDesc;
 
     if ( GLM_gs_hGrassPipeline != NULL && GLM_gs_lGrassSamples == _lSamples )
@@ -1527,6 +2176,8 @@ static long GLM_fn_bMakeGrassPipeline(long _lColorFormat, long _lDepthFormat, lo
         return 1;
     }
     GLM_fn_vDropPipeline(&GLM_gs_hGrassPipeline);
+    GLM_fn_vDropPipeline(&GLM_gs_hMossPipeline);
+    GLM_fn_vDropPipeline(&GLM_gs_hIvyPipeline);
     GLM_gs_lGrassSamples = _lSamples;
     GLM_fn_vInitPipeline(&stDesc, GLM_C_lShaderGrassVertex, GLM_C_lShaderGrassFragment);
     stDesc.d_stAttribute = a5_stAttribute;
@@ -1538,7 +2189,17 @@ static long GLM_fn_bMakeGrassPipeline(long _lColorFormat, long _lDepthFormat, lo
     stDesc.lSamples = _lSamples;
     stDesc.bDepthTest = stDesc.bDepthWrite = 1;
     GLM_gs_hGrassPipeline = GLM_fn_hMakePipeline(&stDesc);
-    return GLM_gs_hGrassPipeline != NULL;
+    /* the leaves are cut out in their shader */
+    stDesc.lFragment = GLM_C_lShaderIvyFragment;
+    stDesc.bCoverage = _lSamples > 1;
+    GLM_gs_hIvyPipeline = GLM_fn_hMakePipeline(&stDesc);
+    stDesc.lVertex = GLM_C_lShaderMossVertex;
+    stDesc.lFragment = GLM_C_lShaderMossFragment;
+    stDesc.d_stAttribute = a4_stMoss;
+    stDesc.lNbAttributes = 4;
+    stDesc.bPerInstance = 0;
+    GLM_gs_hMossPipeline = GLM_fn_hMakePipeline(&stDesc);
+    return GLM_gs_hGrassPipeline != NULL && GLM_gs_hMossPipeline != NULL && GLM_gs_hIvyPipeline != NULL;
 }
 
 /* a near blade's three triangles, for each blade of a clump: the corners they share are worked out once */
@@ -1801,6 +2462,22 @@ long GLM_fn_bHasScenery(const SCT_tdstScene *_p_stScene)
     return 0;
 }
 
+/* The Fairy Glade lies deep in the forest. No texture tells: open levels have the same grass */
+static float GLM_fn_xWindHere(void)
+{
+    static const char * const s_a_szSheltered[] = { "Learn_30", "Learn_31", "Learn_60", "Bast_20", "Bast_22" };
+    size_t i;
+
+    for ( i = 0 ; i < sizeof(s_a_szSheltered) / sizeof(s_a_szSheltered[0]) ; i++ )
+    {
+        if ( SDL_strcasecmp(fn_p_szGetLevelName(), s_a_szSheltered[i]) == 0 )
+        {
+            return C_xSheltered;
+        }
+    }
+    return 1.0f;
+}
+
 /* a frame's start: nothing chosen yet; what GLM_Grass.vert reads beside the clumps. 0: the frame has no grass */
 long GLM_fn_bStartGrass(GLM_tdstGrassView *_p_stView, const SCT_tdstScene *_p_stScene)
 {
@@ -1814,7 +2491,7 @@ long GLM_fn_bStartGrass(GLM_tdstGrassView *_p_stView, const SCT_tdstScene *_p_st
     memset(_p_stView, 0, sizeof(*_p_stView));
     _p_stView->a4_xWind[0] = (float)(_p_stScene->ulTime % GLM_C_ulWindTurn) * (C_xTwoPi / (float)GLM_C_ulWindTurn);
     _p_stView->a4_xWind[1] = GLM_fn_lGrass() == 1 ? C_xModerate : 1.0f;
-    _p_stView->a4_xWind[2] = C_xNear;
+    _p_stView->a4_xWind[2] = GLM_fn_xWindHere();
     _p_stView->a4_xWind[3] = C_xFar;
     GLM_fn_vFindFeet(_p_stView->a4_xFeet, _p_stScene, _p_stScene->hMainActor);
     GLM_fn_vFindThings(_p_stScene);
@@ -1826,9 +2503,9 @@ long GLM_fn_bStartGrass(GLM_tdstGrassView *_p_stView, const SCT_tdstScene *_p_st
 }
 
 /* as GLM_Grass.vert's: the part of a cell's clumps that is left at a distance, by their ranks; a little more, for the last tenth is shrinking there */
-static float GLM_fn_xShareAt(float _xDistance, float _xShare)
+static float GLM_fn_xShareAt(float _xDistance, float _xShare, long _bIvy)
 {
-    float xNear = SDL_clamp((C_xFar - _xDistance) / (C_xFar - C_xNear), 0.0f, 1.0f);
+    float xFrom = _bIvy ? C_xIvyNear : C_xNear, xTo = _bIvy ? C_xIvyFar : C_xFar, xNear = SDL_clamp((xTo - _xDistance) / (xTo - xFrom), 0.0f, 1.0f);
 
     return 1.1f * _xShare * xNear * xNear;
 }
@@ -1867,19 +2544,32 @@ void GLM_fn_vChooseGrass(const void *_hSector, const float *_a12_xCamera, const 
             }
         }
         xDistance = SDL_max(sqrtf(a3_xAt[0] * a3_xAt[0] + a3_xAt[1] * a3_xAt[1] + a3_xAt[2] * a3_xAt[2]) - p_stCell->xRadius, 0.0f);
-        p_stDraw->ulNb = (uint32_t)SDL_min(ceilf(GLM_fn_xShareAt(xDistance, xShare) * (float)p_stCell->ulNb), (float)p_stCell->ulNb);
+        p_stDraw->ulNb = (uint32_t)SDL_min(ceilf(GLM_fn_xShareAt(xDistance, xShare, p_stCell->bIvy) * (float)p_stCell->ulNb), (float)p_stCell->ulNb);
+        if ( p_stCell->bMoss )
+        {
+            p_stDraw->ulNb = xDistance < C_xMossFar ? p_stCell->ulNb : 0;      /* it is no clumps */
+        }
         if ( i < 4 || p_stDraw->ulNb == 0 )
         {
             continue;
         }
         p_stDraw->ulFirst = p_stCell->ulFirst;
         p_stDraw->ulDraw = _ulDraw;
-        p_stDraw->bSimple = xDistance > C_xSimple;
+        p_stDraw->bMoss = p_stCell->bMoss;
+        p_stDraw->bIvy = p_stCell->bIvy;
+        p_stDraw->bSimple = xDistance > (p_stCell->bIvy ? C_xIvyNear : C_xSimple);
         p_stDraw->xDistance = xDistance;
         memcpy(p_stDraw->a4_xSphere, a3_xAt, sizeof(a3_xAt));
         p_stDraw->a4_xSphere[3] = p_stCell->xRadius;
         p_stDraw->ulLights = p_stDraw->ulGlows = 0;
-        GLM_fn_vThingsAt(p_stDraw->a_ulThing, p_stCell);
+        if ( p_stCell->bMoss || p_stCell->bIvy )
+        {
+            memset(p_stDraw->a_ulThing, 0, sizeof(p_stDraw->a_ulThing));
+        }
+        else
+        {
+            GLM_fn_vThingsAt(p_stDraw->a_ulThing, p_stCell);
+        }
         GLM_gs_lNbGrassDraws++;
     }
 }
@@ -1905,10 +2595,44 @@ static int SDLCALL GLM_fn_iCompareGrass(const void *_p_vA, const void *_p_vB)
     return p_stA->ulFirst < p_stB->ulFirst ? -1 : p_stA->ulFirst > p_stB->ulFirst;
 }
 
+/* the moss's layers, the topmost first: it hides those under it */
+static void GLM_fn_vRecordMoss(void)
+{
+    long i, lLayer, lNb;
+
+    GLM_fn_vSetPipeline(GLM_gs_hMossPipeline);
+    GLM_fn_vSetBuffer(&GLM_gs_stGrassBuffer, GLM_gs_ulBladeIndices);
+    for ( i = 0 ; i < GLM_gs_lNbGrassDraws ; i++ )
+    {
+        const GLM_tdstGrassDraw *p_stDraw = &GLM_gs_a_stGrassDraw[i];
+        GLM_tdstGrassPush stPush;
+
+        if ( !p_stDraw->bMoss )
+        {
+            continue;
+        }
+        lNb = p_stDraw->xDistance > 3.0f * C_xMossNear ? 3 : p_stDraw->xDistance > C_xMossNear ? C_lMossLayers / 2 : C_lMossLayers;
+        if ( p_stDraw->bMoss == 2 )
+        {
+            lNb = (lNb + 1) / 2;    /* a wall of it fills the screen, and is hardly seen from the side */
+        }
+        memset(&stPush, 0, sizeof(stPush));
+        stPush.ulDraw = p_stDraw->ulDraw;
+        stPush.ulLights = p_stDraw->ulLights;
+        stPush.ulGlows = p_stDraw->ulGlows;
+        for ( lLayer = lNb - 1 ; lLayer >= 0 ; lLayer-- )
+        {
+            stPush.ulKind = (uint32_t)(lLayer << 16 | lNb);
+            GLM_fn_vSetConstants(&stPush, sizeof(stPush));
+            GLM_fn_vDraw(p_stDraw->ulFirst, p_stDraw->ulNb);
+        }
+    }
+}
+
 /* inside the scene's rendering, with its data in use */
 void GLM_fn_vRecordGrass(void)
 {
-    long i;
+    long i, bMoss = 0, bIvy = 0;
 
     if ( GLM_gs_lNbGrassDraws == 0 )
     {
@@ -1922,10 +2646,21 @@ void GLM_fn_vRecordGrass(void)
         const GLM_tdstGrassDraw *p_stDraw = &GLM_gs_a_stGrassDraw[i];
         GLM_tdstGrassPush stPush;
 
+        if ( p_stDraw->bMoss )
+        {
+            bMoss = 1;
+            continue;
+        }
+        if ( p_stDraw->bIvy != bIvy )
+        {
+            bIvy = p_stDraw->bIvy;
+            GLM_fn_vSetPipeline(bIvy ? GLM_gs_hIvyPipeline : GLM_gs_hGrassPipeline);
+            GLM_fn_vSetBuffer(&GLM_gs_stGrassBuffer, GLM_gs_ulBladeIndices);
+        }
         memset(&stPush, 0, sizeof(stPush));
         memcpy(stPush.a_ulThing, p_stDraw->a_ulThing, sizeof(stPush.a_ulThing));
         stPush.ulDraw = p_stDraw->ulDraw;
-        stPush.bSimple = p_stDraw->bSimple ? 1u : 0u;
+        stPush.ulKind = (p_stDraw->bSimple ? 1u : 0u) | (p_stDraw->bIvy ? 2u : 0u);
         stPush.ulLights = p_stDraw->ulLights;
         stPush.ulGlows = p_stDraw->ulGlows;
         GLM_fn_vSetConstants(&stPush, sizeof(stPush));
@@ -1937,6 +2672,10 @@ void GLM_fn_vRecordGrass(void)
         {
             GLM_fn_vDrawManyIndexed(C_lNbBlades * 9u, p_stDraw->ulFirst, p_stDraw->ulNb);
         }
+    }
+    if ( bMoss )
+    {
+        GLM_fn_vRecordMoss();
     }
     GLM_gs_lNbGrassDraws = 0;       /* chosen anew each frame, and by none without a scene */
 }

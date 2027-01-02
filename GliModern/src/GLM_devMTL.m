@@ -67,7 +67,8 @@ static const char *const GLM_gs_a_szShader[GLM_C_lNbShaders] =
     GLM_gs_a_cShowFragment, GLM_gs_a_cSteadyFragment, GLM_gs_a_cEnlargeFragment, GLM_gs_a_cImageVertex, GLM_gs_a_cStillFragment,
     GLM_gs_a_cMovedVertex, GLM_gs_a_cMovedFragment, GLM_gs_a_cRestlessVertex, GLM_gs_a_cRestlessFragment, GLM_gs_a_cGrassVertex, GLM_gs_a_cGrassFragment,
     GLM_gs_a_cPrintVertex, GLM_gs_a_cPrintFragment,
-    GLM_gs_a_cRippleFragment
+    GLM_gs_a_cRippleFragment,
+    GLM_gs_a_cMossVertex, GLM_gs_a_cMossFragment, GLM_gs_a_cIvyFragment
 };
 
 typedef struct GLM_tdstShader_
